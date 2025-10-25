@@ -940,7 +940,6 @@ async def optimize_route_with_excel_data(request: OptimizeRequest):
             # 1. VIP clients get highest priority
             if loc.client_level.lower() == 'vip':
                 score += 100
-                print(f"  ✨ VIP client: {loc.address}")
             
             # 2. Check if location is open now
             work_start_hour, work_start_min = map(int, loc.work_start.split(':'))
@@ -958,13 +957,11 @@ async def optimize_route_with_excel_data(request: OptimizeRequest):
             is_lunch_time = lunch_start_minutes <= current_minutes < lunch_end_minutes
             if is_lunch_time:
                 score -= 50  # Avoid lunch time
-                print(f"  🍽️  Lunch break: {loc.address}")
             
             # Check if location is open
             is_open = work_start_minutes <= current_minutes < work_end_minutes
             if not is_open:
                 score -= 30  # Penalize closed locations
-                print(f"  🔒 Closed: {loc.address}")
             
             # 3. Traffic consideration (lower traffic = higher score)
             traffic_score = (5 - traffic_level) * 10  # traffic_level 1-5, so score 40-0
@@ -973,10 +970,10 @@ async def optimize_route_with_excel_data(request: OptimizeRequest):
             # 4. Time until closing (urgency)
             if is_open:
                 minutes_until_closing = work_end_minutes - current_minutes
-                if minutes_until_closing < 120:  # Less than 2 hours
-                    score += 30  # Visit soon
-                elif minutes_until_closing < 60:  # Less than 1 hour
+                if minutes_until_closing < 60:  # Less than 1 hour
                     score += 50  # Visit ASAP
+                elif minutes_until_closing < 120:  # Less than 2 hours
+                    score += 30  # Visit soon
             
             scored_locations.append({
                 'location': loc,
