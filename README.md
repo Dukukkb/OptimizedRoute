@@ -24,12 +24,14 @@
 ### 🐳 Способ 1: Docker Compose (Рекомендуется!)
 
 **Преимущества:**
+
 - ✅ Одна команда для запуска всего проекта
 - ✅ Не нужно устанавливать Node.js, Python, зависимости
 - ✅ Работает одинаково на всех ОС (Mac, Windows, Linux)
 - ✅ Изолированная среда, не засоряет систему
 
 **Предварительные требования:**
+
 - **Docker** 20+ ([установить здесь](https://docs.docker.com/get-docker/))
 - **Docker Compose** v2+ (обычно идёт с Docker Desktop)
 
@@ -51,6 +53,7 @@ docker-compose down
 ```
 
 **Готово!** 🎉
+
 - Frontend: http://localhost:3000
 - Backend API: http://localhost:8000
 
@@ -68,6 +71,7 @@ docker-compose -f docker-compose.dev.yml up
 ### 📦 Способ 2: Локальная установка
 
 **Предварительные требования:**
+
 - **Node.js** 18+ и **pnpm** (рекомендуется)
 - **Python** 3.8+
 - **API ключ Яндекс.Карт** ([получить здесь](https://developer.tech.yandex.ru/))

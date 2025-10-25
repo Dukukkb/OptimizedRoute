@@ -37,3 +37,9 @@ INFO:     127.0.0.1:57249 - "OPTIONS /optimize-with-excel-data HTTP/1.1" 200 OK
   - Time saved: 1865s (31.1 min) 🤖 ML-predicted
 INFO:     127.0.0.1:57249 - "POST /optimize-with-excel-data HTTP/1.1" 200 OK
 INFO:     127.0.0.1:59551 - "OPTIONS /optimize-with-meetings HTTP/1.1" 200 OK
+Optimized route with meetings:
+  - Addresses: 6
+  - Meetings scheduled: 0
+  - Total distance: 83161.43m
+  - Total time: 14460.70s
+INFO:     127.0.0.1:59551 - "POST /optimize-with-meetings HTTP/1.1" 200 OK

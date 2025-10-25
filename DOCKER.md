@@ -18,12 +18,14 @@
 ### 1. Установка Docker
 
 **Mac:**
+
 ```bash
 brew install --cask docker
 # Или скачайте Docker Desktop: https://www.docker.com/products/docker-desktop/
 ```
 
 **Windows/Linux:**
+
 - Скачайте [Docker Desktop](https://www.docker.com/products/docker-desktop/)
 
 ### 2. Проверка установки
@@ -45,6 +47,7 @@ docker-compose up
 ```
 
 **Готово!** 🎉
+
 - Frontend: http://localhost:3000
 - Backend API: http://localhost:8000
 - Health Check: http://localhost:8000/health
@@ -60,12 +63,12 @@ docker-compose up
 │         Docker Compose              │
 ├─────────────────────────────────────┤
 │                                     │
-│  ┌──────────────┐  ┌─────────────┐ │
-│  │   Frontend   │  │   Backend   │ │
-│  │  (Next.js)   │  │  (FastAPI)  │ │
-│  │              │  │             │ │
-│  │  Port: 3000  │  │ Port: 8000  │ │
-│  └──────────────┘  └─────────────┘ │
+│  ┌──────────────┐  ┌─────────────┐  │
+│  │   Frontend   │  │   Backend   │  │
+│  │  (Next.js)   │  │  (FastAPI)  │  │
+│  │              │  │             │  │
+│  │  Port: 3000  │  │ Port: 8000  │  │
+│  └──────────────┘  └─────────────┘  │
 │         │                 │         │
 │         └────network──────┘         │
 │                                     │
@@ -197,6 +200,7 @@ docker-compose up -d
 ```
 
 **Особенности:**
+
 - ✅ Оптимизированные образы (multi-stage build)
 - ✅ Минимальный размер контейнеров
 - ✅ Автоматический перезапуск (restart: unless-stopped)
@@ -212,6 +216,7 @@ docker-compose -f docker-compose.dev.yml up
 ```
 
 **Особенности:**
+
 - ✅ Hot reload (автоматическая перезагрузка при изменении кода)
 - ✅ Volume mounting (код монтируется с хоста)
 - ✅ Debug режим
@@ -221,6 +226,7 @@ docker-compose -f docker-compose.dev.yml up
 **Workflow разработки:**
 
 1. Запустите контейнеры:
+
    ```bash
    docker-compose -f docker-compose.dev.yml up
    ```
@@ -238,11 +244,13 @@ docker-compose -f docker-compose.dev.yml up
 ### Проблема: Порт уже занят
 
 **Ошибка:**
+
 ```
 Error: bind: address already in use
 ```
 
 **Решение:**
+
 ```bash
 # Найти процесс на порту 8000
 lsof -ti:8000 | xargs kill -9
@@ -257,12 +265,14 @@ docker-compose down
 ### Проблема: Контейнер не запускается
 
 **Проверьте логи:**
+
 ```bash
 docker-compose logs backend
 docker-compose logs frontend
 ```
 
 **Пересоберите контейнеры:**
+
 ```bash
 docker-compose down
 docker-compose up --build
@@ -271,6 +281,7 @@ docker-compose up --build
 ### Проблема: Изменения в коде не применяются
 
 **Для production режима:**
+
 ```bash
 # Нужно пересобрать образы
 docker-compose down
@@ -278,12 +289,14 @@ docker-compose up --build
 ```
 
 **Для dev режима:**
+
 - Проверьте, что volumes правильно примонтированы
 - Перезапустите: `docker-compose restart`
 
 ### Проблема: Ошибка "No space left on device"
 
 **Очистите Docker:**
+
 ```bash
 # Удалите неиспользуемые образы и контейнеры
 docker system prune -a
@@ -295,6 +308,7 @@ docker volume prune
 ### Проблема: Backend не видит ML модель
 
 **Проверьте volume:**
+
 ```bash
 # Проверьте, что модель есть на хосте
 ls -la scripts/backend/models/
@@ -306,10 +320,12 @@ docker-compose exec backend ls -la /app/models/
 ### Проблема: Frontend не может подключиться к Backend
 
 **В production режиме:**
+
 - Frontend использует `http://backend:8000` (внутри Docker сети)
 - С хоста используйте `http://localhost:8000`
 
 **Проверьте сеть:**
+
 ```bash
 docker network inspect our-opt_app-network
 ```
@@ -321,6 +337,7 @@ docker network inspect our-opt_app-network
 ### 1. Используйте .dockerignore
 
 Уменьшите размер контекста сборки:
+
 ```dockerignore
 node_modules
 .git
@@ -331,6 +348,7 @@ node_modules
 ### 2. Multi-stage builds
 
 Для минимального размера образов (уже реализовано в Dockerfile):
+
 ```dockerfile
 FROM node:20-alpine AS base
 FROM base AS deps
@@ -341,9 +359,10 @@ FROM base AS runner  # ← Финальный образ минимален
 ### 3. Health checks
 
 Для мониторинга состояния сервисов:
+
 ```yaml
 healthcheck:
-  test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+  test: ['CMD', 'curl', '-f', 'http://localhost:8000/health']
   interval: 30s
   timeout: 10s
   retries: 3
@@ -352,14 +371,16 @@ healthcheck:
 ### 4. Volumes для персистентности
 
 Для сохранения данных между перезапусками:
+
 ```yaml
 volumes:
-  - ./scripts/backend/models:/app/models  # ML модели
+  - ./scripts/backend/models:/app/models # ML модели
 ```
 
 ### 5. Environment variables
 
 Для конфигурации без изменения кода:
+
 ```yaml
 environment:
   - NODE_ENV=production
@@ -369,6 +390,7 @@ environment:
 ### 6. Networks
 
 Для изоляции сервисов:
+
 ```yaml
 networks:
   app-network:
@@ -482,6 +504,7 @@ alias dcdev='docker-compose -f docker-compose.dev.yml up'
 ## 🎉 Итоги
 
 **С Docker вы получаете:**
+
 - ✅ Быстрый старт: `docker-compose up`
 - ✅ Изолированная среда
 - ✅ Одинаковая работа везде
@@ -490,6 +513,7 @@ alias dcdev='docker-compose -f docker-compose.dev.yml up'
 - ✅ Автоматические health checks
 
 **Основные команды:**
+
 ```bash
 docker-compose up              # Запустить
 docker-compose down            # Остановить
@@ -500,4 +524,3 @@ docker-compose up --build      # Пересобрать
 ---
 
 **Сделано с 🐳 для удобства разработки!**
-

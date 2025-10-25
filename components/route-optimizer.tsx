@@ -148,6 +148,8 @@ export function RouteOptimizer() {
 		// Clear optimized route when addresses change
 		setOptimizedRoute([])
 		setRouteStats({})
+		// Clear Excel locations when manually adding addresses (not from Excel import)
+		setExcelLocations([])
 	}
 
 	const addMeeting = (meetingData: Omit<Meeting, 'id'>) => {
@@ -320,9 +322,25 @@ export function RouteOptimizer() {
 	}
 
 	const removeAddress = (id: string) => {
-		setAddresses(addresses.filter(addr => addr.id !== id))
+		const addressToRemove = addresses.find(addr => addr.id === id)
+		const updatedAddresses = addresses.filter(addr => addr.id !== id)
+		
+		setAddresses(updatedAddresses)
 		setOptimizedRoute([])
 		setRouteStats({})
+		
+		// Remove from Excel locations if it was from Excel import
+		if (addressToRemove && excelLocations.length > 0) {
+			const updatedExcelLocations = excelLocations.filter(
+				loc => loc.address !== addressToRemove.address
+			)
+			setExcelLocations(updatedExcelLocations)
+		}
+		
+		// Clear Excel locations if all addresses are removed
+		if (updatedAddresses.length === 0) {
+			setExcelLocations([])
+		}
 	}
 
 	const handleAddressesGeocoded = useCallback(
@@ -523,6 +541,8 @@ export function RouteOptimizer() {
 		setAddresses(loadedAddresses)
 		setOptimizedRoute([])
 		setRouteStats({})
+		// Clear Excel locations when loading saved route (saved routes are not from Excel)
+		setExcelLocations([])
 		toast.success(`Маршрут "${route.name}" загружен!`)
 	}
 
