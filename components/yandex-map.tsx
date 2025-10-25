@@ -1,0 +1,223 @@
+"use client"
+
+import { useEffect, useRef, useState } from "react"
+import { Loader2 } from "lucide-react"
+
+interface Address {
+  id: string
+  address: string
+  coordinates?: [number, number]
+}
+
+interface YandexMapProps {
+  addresses: Address[]
+  optimizedRoute: Address[]
+  onAddressesGeocoded?: (addresses: Address[]) => void
+}
+
+declare global {
+  interface Window {
+    ymaps: any
+  }
+}
+
+export function YandexMap({ addresses, optimizedRoute, onAddressesGeocoded }: YandexMapProps) {
+  const mapRef = useRef<HTMLDivElement>(null)
+  const mapInstanceRef = useRef<any>(null)
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const geocodedAddressesRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    const apiKey = process.env.NEXT_PUBLIC_YANDEX_MAPS_API_KEY || "73db7a2c-01f6-4977-9fad-b47694d9609b"
+
+    if (!apiKey) {
+      setError("API ключ Яндекс.Карт не найден")
+      setIsLoading(false)
+      return
+    }
+
+    if (!window.ymaps) {
+      const script = document.createElement("script")
+      script.src = `https://api-maps.yandex.ru/2.1/?apikey=${apiKey}&lang=ru_RU`
+      script.async = true
+      script.onload = () => {
+        window.ymaps.ready(() => {
+          initMap()
+        })
+      }
+      script.onerror = () => {
+        setError("Не удалось загрузить Яндекс.Карты")
+        setIsLoading(false)
+      }
+      document.head.appendChild(script)
+    } else {
+      window.ymaps.ready(() => {
+        initMap()
+      })
+    }
+
+    return () => {
+      if (mapInstanceRef.current) {
+        try {
+          mapInstanceRef.current.destroy()
+          mapInstanceRef.current = null
+        } catch (err) {
+          console.error("[v0] Error destroying map:", err)
+        }
+      }
+    }
+  }, [])
+
+  const initMap = () => {
+    if (!mapRef.current) return
+
+    try {
+      const map = new window.ymaps.Map(mapRef.current, {
+        center: [47.2357, 39.7015],
+        zoom: 11,
+        controls: ["zoomControl", "fullscreenControl"],
+      })
+
+      mapInstanceRef.current = map
+      setIsLoading(false)
+    } catch (err) {
+      console.error("[v0] Error initializing map:", err)
+      setError("Ошибка инициализации карты")
+      setIsLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!mapInstanceRef.current || !window.ymaps || addresses.length === 0) return
+
+    const geocodeAddresses = async () => {
+      const map = mapInstanceRef.current
+
+      const needsUpdate = addresses.some((a) => !geocodedAddressesRef.current.has(a.id))
+
+      if (!needsUpdate) return
+
+      map.geoObjects.removeAll()
+      geocodedAddressesRef.current.clear()
+
+      const geocodedAddresses: Address[] = []
+
+      for (let i = 0; i < addresses.length; i++) {
+        const addr = addresses[i]
+        try {
+          const result = await window.ymaps.geocode(addr.address)
+          const firstGeoObject = result.geoObjects.get(0)
+
+          if (firstGeoObject) {
+            const coords = firstGeoObject.geometry.getCoordinates()
+            geocodedAddresses.push({ ...addr, coordinates: coords as [number, number] })
+            geocodedAddressesRef.current.add(addr.id)
+
+            const placemark = new window.ymaps.Placemark(
+              coords,
+              {
+                balloonContent: `<strong>${i + 1}. ${addr.address}</strong>`,
+                iconContent: String(i + 1),
+              },
+              {
+                preset: "islands#blueStretchyIcon",
+              },
+            )
+            map.geoObjects.add(placemark)
+          }
+        } catch (err) {
+          console.error(`[v0] Error geocoding address: ${addr.address}`, err)
+        }
+      }
+
+      if (onAddressesGeocoded && geocodedAddresses.length > 0) {
+        onAddressesGeocoded(geocodedAddresses)
+      }
+
+      if (geocodedAddresses.length > 0) {
+        try {
+          const firstCoord = geocodedAddresses[0].coordinates!
+          map.setCenter(firstCoord, 12, {
+            duration: 300,
+          })
+        } catch (err) {
+          console.error("[v0] Error centering map:", err)
+        }
+      }
+    }
+
+    geocodeAddresses()
+  }, [addresses, onAddressesGeocoded])
+
+  // Draw optimized route
+  useEffect(() => {
+    if (!mapInstanceRef.current || !window.ymaps || optimizedRoute.length < 2) return
+
+    const drawRoute = async () => {
+      const map = mapInstanceRef.current
+
+      try {
+        const objectsToRemove: any[] = []
+        map.geoObjects.each((geoObject: any) => {
+          if (geoObject.options && geoObject.options._name === "multiRouter.MultiRoute") {
+            objectsToRemove.push(geoObject)
+          }
+        })
+        objectsToRemove.forEach((obj) => map.geoObjects.remove(obj))
+      } catch (err) {
+        console.error("[v0] Error removing previous route:", err)
+      }
+
+      const routeCoords = optimizedRoute.filter((addr) => addr.coordinates).map((addr) => addr.coordinates!)
+
+      if (routeCoords.length < 2) return
+
+      try {
+        const multiRoute = new window.ymaps.multiRouter.MultiRoute(
+          {
+            referencePoints: routeCoords,
+            params: {
+              routingMode: "auto",
+            },
+          },
+          {
+            routeActiveStrokeWidth: 6,
+            routeActiveStrokeColor: "#3b82f6",
+          },
+        )
+
+        map.geoObjects.add(multiRoute)
+      } catch (err) {
+        console.error("[v0] Error drawing route:", err)
+      }
+    }
+
+    drawRoute()
+  }, [optimizedRoute])
+
+  if (error) {
+    return (
+      <div className="flex h-full w-full items-center justify-center rounded-lg border border-border bg-muted">
+        <div className="text-center">
+          <p className="text-sm text-destructive">{error}</p>
+          <p className="mt-2 text-xs text-muted-foreground">Проверьте подключение к интернету</p>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="relative h-full w-full">
+      {isLoading && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-muted">
+          <div className="flex flex-col items-center gap-2">
+            <Loader2 className="h-8 w-8 animate-spin text-primary" />
+            <p className="text-sm text-muted-foreground">Загрузка карты...</p>
+          </div>
+        </div>
+      )}
+      <div ref={mapRef} className="h-full w-full rounded-lg" />
+    </div>
+  )
+}
