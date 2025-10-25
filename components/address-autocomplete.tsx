@@ -59,7 +59,8 @@ export function AddressAutocomplete({
 				const geoObject = item.GeoObject
 				const address = geoObject.metaDataProperty.GeocoderMetaData.text
 				const pos = geoObject.Point.pos.split(' ')
-				const coordinates: [number, number] = [parseFloat(pos[0]), parseFloat(pos[1])]
+				// Yandex Geocoder returns [longitude, latitude], but Maps expects [latitude, longitude]
+				const coordinates: [number, number] = [parseFloat(pos[1]), parseFloat(pos[0])]
 				
 				return {
 					address,

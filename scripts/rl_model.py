@@ -107,7 +107,7 @@ class CityGraph:
         # Предсказываем трафик для узла
         if self.traffic_predictor:
             node.traffic_level = self.traffic_predictor.predict_traffic_level(
-                (node.longitude, node.latitude), 
+                (node.latitude, node.longitude),  # traffic_predictor expects (lat, lon)
                 node.timestamp
             )
     
@@ -123,7 +123,7 @@ class CityGraph:
         if self.traffic_predictor:
             to_node = self.nodes[edge.to_node_id]
             edge.traffic_level = self.traffic_predictor.predict_traffic_level(
-                (to_node.longitude, to_node.latitude),
+                (to_node.latitude, to_node.longitude),  # traffic_predictor expects (lat, lon)
                 to_node.timestamp
             )
         

@@ -36,24 +36,25 @@ class TrafficPredictor:
         month = datetime_obj.month
         
         # Определяем тип местности по координатам
-        # coordinates: (longitude, latitude)
-        center_coords = (39.7015, 47.2357)  # (lon, lat) для Ростова-на-Дону
+        # coordinates: (latitude, longitude)
+        center_coords = (47.2357, 39.7015)  # (lat, lon) для Ростова-на-Дону
         distance_to_center = np.sqrt(
             (coordinates[0] - center_coords[0])**2 + 
             (coordinates[1] - center_coords[1])**2
         )
         
         # Определяем тип местности
+        # coordinates format: (latitude, longitude)
         if distance_to_center < 0.01:
             coord_type = 0  # center
-        elif coordinates[1] > center_coords[1]:
-            coord_type = 1  # north
-        elif coordinates[1] < center_coords[1]:
-            coord_type = 2  # south
+        elif coordinates[0] > center_coords[0]:
+            coord_type = 1  # north (latitude increases)
         elif coordinates[0] < center_coords[0]:
-            coord_type = 3  # west
+            coord_type = 2  # south (latitude decreases)
+        elif coordinates[1] < center_coords[1]:
+            coord_type = 3  # west (longitude decreases)
         else:
-            coord_type = 4  # east
+            coord_type = 4  # east (longitude increases)
         
         return {
             'hour': hour,

@@ -64,10 +64,11 @@ def haversine_distance(coord1: tuple, coord2: tuple) -> float:
     """
     Calculate the great circle distance between two points 
     on the earth (specified in decimal degrees)
+    Expects coordinates in (latitude, longitude) format
     Returns distance in meters
     """
-    lon1, lat1 = coord1
-    lon2, lat2 = coord2
+    lat1, lon1 = coord1
+    lat2, lon2 = coord2
     
     # Convert decimal degrees to radians
     lon1, lat1, lon2, lat2 = map(radians, [lon1, lat1, lon2, lat2])
@@ -86,7 +87,7 @@ def haversine_distance(coord1: tuple, coord2: tuple) -> float:
 def geocode_address(address: str) -> Optional[tuple]:
     """
     Geocode an address using Yandex Geocoder API
-    Returns (longitude, latitude) tuple or None if geocoding fails
+    Returns (latitude, longitude) tuple or None if geocoding fails
     """
     try:
         params = {
@@ -108,7 +109,8 @@ def geocode_address(address: str) -> Optional[tuple]:
         pos = geo_object[0]["GeoObject"]["Point"]["pos"]
         lon, lat = map(float, pos.split())
         
-        return (lon, lat)
+        # Return (latitude, longitude) to match frontend format
+        return (lat, lon)
     except Exception as e:
         print(f"Error geocoding address '{address}': {e}")
         return None

@@ -22,12 +22,14 @@ class YandexTrafficCollector:
     def get_traffic_info(self, coordinates: Tuple[float, float]) -> Optional[Dict]:
         """
         Получение информации о трафике для конкретных координат
+        Expects coordinates in (latitude, longitude) format
         """
         try:
             # Запрос к Яндекс.Карты API
+            # Yandex API expects "longitude,latitude" format
             params = {
                 'apikey': self.api_key,
-                'geocode': f"{coordinates[0]},{coordinates[1]}",
+                'geocode': f"{coordinates[1]},{coordinates[0]}",  # lon,lat for Yandex API
                 'format': 'json',
                 'results': 1,
                 'kind': 'traffic'  # Запрос данных о трафике
