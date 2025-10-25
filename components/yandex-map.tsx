@@ -177,15 +177,11 @@ export function YandexMap({ addresses, optimizedRoute, onAddressesGeocoded, clea
       const map = mapInstanceRef.current
 
       try {
-        const objectsToRemove: any[] = []
-        map.geoObjects.each((geoObject: any) => {
-          if (geoObject.options && geoObject.options._name === "multiRouter.MultiRoute") {
-            objectsToRemove.push(geoObject)
-          }
-        })
-        objectsToRemove.forEach((obj) => map.geoObjects.remove(obj))
+        // Полностью очищаем карту от всех объектов (и маршрутов, и меток)
+        map.geoObjects.removeAll()
+        console.log('YandexMap - Map cleared completely')
       } catch (err) {
-        console.error("[v0] Error removing previous route:", err)
+        console.error("[v0] Error clearing map:", err)
       }
 
       console.log('YandexMap - Starting route drawing for:', optimizedRoute)
@@ -194,7 +190,7 @@ export function YandexMap({ addresses, optimizedRoute, onAddressesGeocoded, clea
       const geocodePromises = optimizedRoute.map(async (addr, index) => {
         if (addr.coordinates) {
           console.log(`YandexMap - Using existing coordinates for ${addr.address}:`, addr.coordinates)
-          return { coords: addr.coordinates, index }
+          return { coords: addr.coordinates, index, address: addr.address }
         }
         
         try {
@@ -204,7 +200,7 @@ export function YandexMap({ addresses, optimizedRoute, onAddressesGeocoded, clea
           if (firstGeoObject) {
             const coords = firstGeoObject.geometry.getCoordinates()
             console.log(`YandexMap - Geocoded ${addr.address}:`, coords)
-            return { coords, index }
+            return { coords, index, address: addr.address }
           }
         } catch (err) {
           console.error(`Error geocoding ${addr.address}:`, err)
@@ -225,6 +221,23 @@ export function YandexMap({ addresses, optimizedRoute, onAddressesGeocoded, clea
       // Сортируем по индексу, чтобы сохранить порядок маршрута
       validResults.sort((a, b) => a!.index - b!.index)
       const routeCoords = validResults.map(result => result!.coords)
+      
+      // Добавляем метки для каждой точки маршрута
+      validResults.forEach((result, idx) => {
+        if (result) {
+          const placemark = new window.ymaps.Placemark(
+            result.coords,
+            {
+              balloonContent: `<strong>${idx + 1}. ${result.address}</strong>`,
+              iconContent: String(idx + 1),
+            },
+            {
+              preset: "islands#blueStretchyIcon",
+            },
+          )
+          map.geoObjects.add(placemark)
+        }
+      })
       
       console.log('YandexMap - Final route coordinates:', routeCoords)
       
