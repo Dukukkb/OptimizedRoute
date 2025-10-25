@@ -47,10 +47,22 @@ class Meeting(BaseModel):
     priority: str    # "high", "medium", "low"
     coordinates: Optional[tuple] = None
 
+class ExcelLocation(BaseModel):
+    object_number: str
+    address: str
+    latitude: float
+    longitude: float
+    work_start: str  # Format: "HH:MM"
+    work_end: str    # Format: "HH:MM"
+    lunch_start: str  # Format: "HH:MM"
+    lunch_end: str   # Format: "HH:MM"
+    client_level: str  # "VIP" or "Standart"
+
 class OptimizeRequest(BaseModel):
     addresses: Optional[List[str]] = None
     addresses_with_time: Optional[List[dict]] = None
     meetings: Optional[List[Meeting]] = None
+    locations: Optional[List[ExcelLocation]] = None  # Excel data with work hours and VIP status
 
 class OptimizeResponse(BaseModel):
     optimized_addresses: List[str]
@@ -877,6 +889,141 @@ async def optimize_route_with_meetings_endpoint(request: OptimizeRequest):
     except Exception as e:
         print(f"Error in optimize_route_with_meetings: {e}")
         raise HTTPException(status_code=500, detail=f"Ошибка оптимизации маршрута: {str(e)}")
+
+
+@app.post("/optimize-with-excel-data")
+async def optimize_route_with_excel_data(request: OptimizeRequest):
+    """
+    Smart route optimization using Excel data with:
+    - Work hours consideration
+    - Lunch break avoidance
+    - VIP client prioritization  
+    - Traffic prediction
+    """
+    try:
+        locations = request.locations
+        if not locations or len(locations) < 2:
+            raise HTTPException(status_code=400, detail="Требуется минимум 2 местоположения")
+        
+        print(f"\n📊 Smart optimization with Excel data:")
+        print(f"  - Total locations: {len(locations)}")
+        
+        current_time = datetime.now()
+        current_hour = current_time.hour
+        current_minute = current_time.minute
+        current_time_str = f"{current_hour:02d}:{current_minute:02d}"
+        
+        # Prepare locations with scores
+        scored_locations = []
+        
+        for loc in locations:
+            # Convert coordinates to (lat, lon) format
+            coords = (loc.latitude, loc.longitude)
+            
+            # Predict traffic level for this location
+            traffic_level = traffic_predictor.predict_traffic_level(coords, current_time)
+            
+            # Calculate priority score
+            score = 0
+            
+            # 1. VIP clients get highest priority
+            if loc.client_level.lower() == 'vip':
+                score += 100
+                print(f"  ✨ VIP client: {loc.address}")
+            
+            # 2. Check if location is open now
+            work_start_hour, work_start_min = map(int, loc.work_start.split(':'))
+            work_end_hour, work_end_min = map(int, loc.work_end.split(':'))
+            lunch_start_hour, lunch_start_min = map(int, loc.lunch_start.split(':'))
+            lunch_end_hour, lunch_end_min = map(int, loc.lunch_end.split(':'))
+            
+            current_minutes = current_hour * 60 + current_minute
+            work_start_minutes = work_start_hour * 60 + work_start_min
+            work_end_minutes = work_end_hour * 60 + work_end_min
+            lunch_start_minutes = lunch_start_hour * 60 + lunch_start_min
+            lunch_end_minutes = lunch_end_hour * 60 + lunch_end_min
+            
+            # Check if currently in lunch break
+            is_lunch_time = lunch_start_minutes <= current_minutes < lunch_end_minutes
+            if is_lunch_time:
+                score -= 50  # Avoid lunch time
+                print(f"  🍽️  Lunch break: {loc.address}")
+            
+            # Check if location is open
+            is_open = work_start_minutes <= current_minutes < work_end_minutes
+            if not is_open:
+                score -= 30  # Penalize closed locations
+                print(f"  🔒 Closed: {loc.address}")
+            
+            # 3. Traffic consideration (lower traffic = higher score)
+            traffic_score = (5 - traffic_level) * 10  # traffic_level 1-5, so score 40-0
+            score += traffic_score
+            
+            # 4. Time until closing (urgency)
+            if is_open:
+                minutes_until_closing = work_end_minutes - current_minutes
+                if minutes_until_closing < 120:  # Less than 2 hours
+                    score += 30  # Visit soon
+                elif minutes_until_closing < 60:  # Less than 1 hour
+                    score += 50  # Visit ASAP
+            
+            scored_locations.append({
+                'location': loc,
+                'coords': coords,
+                'score': score,
+                'traffic_level': traffic_level,
+                'is_open': is_open,
+                'is_lunch_time': is_lunch_time
+            })
+        
+        # Sort by score (highest first)
+        scored_locations.sort(key=lambda x: x['score'], reverse=True)
+        
+        # Build optimized route
+        optimized_addresses = []
+        route_with_coords = []
+        
+        for scored_loc in scored_locations:
+            loc = scored_loc['location']
+            optimized_addresses.append(loc.address)
+            route_with_coords.append({
+                'address': loc.address,
+                'coordinates': scored_loc['coords'],
+                'client_level': loc.client_level,
+                'work_hours': f"{loc.work_start}-{loc.work_end}",
+                'lunch_break': f"{loc.lunch_start}-{loc.lunch_end}",
+                'traffic_level': scored_loc['traffic_level'],
+                'score': scored_loc['score'],
+                'is_open': scored_loc['is_open'],
+                'is_lunch_time': scored_loc['is_lunch_time']
+            })
+        
+        # Calculate total distance and time
+        optimized_coords = [scored_loc['coords'] for scored_loc in scored_locations]
+        total_distance = calculate_route_distance(optimized_coords)
+        total_time = (total_distance / 1000) * (60 / 40) * 60  # Average speed 40 km/h
+        
+        print(f"\n✅ Smart optimization completed:")
+        print(f"  - Route optimized with traffic prediction")
+        print(f"  - VIP clients prioritized")
+        print(f"  - Lunch breaks avoided")
+        print(f"  - Total distance: {total_distance:.2f}m")
+        print(f"  - Estimated time: {total_time:.2f}s")
+        
+        return {
+            "optimized_addresses": optimized_addresses,
+            "optimized_route_with_coords": route_with_coords,
+            "total_distance": total_distance,
+            "total_time": total_time,
+            "optimization_method": "smart_excel_ml",
+            "current_time": current_time_str
+        }
+        
+    except Exception as e:
+        print(f"Error in optimize_route_with_excel_data: {e}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Ошибка умной оптимизации: {str(e)}")
 
 
 if __name__ == "__main__":

@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import * as XLSX from 'xlsx'
 
 // Расширяем типы для window
 declare global {
@@ -37,6 +38,18 @@ interface Address {
 	id: string
 	address: string
 	coordinates?: [number, number]
+}
+
+interface ExcelLocation {
+	object_number: string
+	address: string
+	latitude: number
+	longitude: number
+	work_start: string
+	work_end: string
+	lunch_start: string
+	lunch_end: string
+	client_level: string
 }
 
 interface OptimizationResult {
@@ -66,6 +79,7 @@ interface SavedRoute {
 
 export function RouteOptimizer() {
 	const [addresses, setAddresses] = useState<Address[]>([])
+	const [excelLocations, setExcelLocations] = useState<ExcelLocation[]>([]) // Store Excel data for smart optimization
 	const [meetings, setMeetings] = useState<Meeting[]>([])
 	const [isOptimizing, setIsOptimizing] = useState(false)
 	const [optimizedRoute, setOptimizedRoute] = useState<Address[]>([])
@@ -173,11 +187,36 @@ export function RouteOptimizer() {
 		const fileExtension = file.name.split('.').pop()?.toLowerCase()
 
 		try {
-			const text = await file.text()
 			let importedAddresses: string[] = []
+			let excelLocations: ExcelLocation[] = []
 
-			if (fileExtension === 'json') {
+			if (fileExtension === 'xls' || fileExtension === 'xlsx') {
+				// Excel format - parse with xlsx library
+				const arrayBuffer = await file.arrayBuffer()
+				const workbook = XLSX.read(arrayBuffer, { type: 'array' })
+				const sheetName = workbook.SheetNames[0]
+				const worksheet = workbook.Sheets[sheetName]
+				const jsonData: any[] = XLSX.utils.sheet_to_json(worksheet)
+
+				// Parse Excel data
+				excelLocations = jsonData.map((row, index) => ({
+					object_number: String(row['Номер объекта'] || row['object_number'] || index + 1),
+					address: String(row['Адрес объекта'] || row['address'] || ''),
+					latitude: parseFloat(String(row['Географическая широта'] || row['latitude'] || 0)),
+					longitude: parseFloat(String(row['Географическая долгота'] || row['longitude'] || 0)),
+					work_start: String(row['Время начала рабочего дня'] || row['work_start'] || '09:00'),
+					work_end: String(row['Время окончания рабочего дня'] || row['work_end'] || '18:00'),
+					lunch_start: String(row['Время начала обеда'] || row['lunch_start'] || '13:00'),
+					lunch_end: String(row['Время окончания обеда'] || row['lunch_end'] || '14:00'),
+					client_level: String(row['Уровень клиента'] || row['client_level'] || 'Standart'),
+				}))
+
+				importedAddresses = excelLocations.map(loc => loc.address)
+				
+				toast.success(`Загружено ${importedAddresses.length} адресов из Excel`)
+			} else if (fileExtension === 'json') {
 				// JSON format
+				const text = await file.text()
 				const data = JSON.parse(text)
 				if (Array.isArray(data)) {
 					importedAddresses = data
@@ -188,19 +227,21 @@ export function RouteOptimizer() {
 				}
 			} else if (fileExtension === 'csv') {
 				// CSV format - split by lines and handle commas
+				const text = await file.text()
 				importedAddresses = text
 					.split('\n')
 					.map(line => line.trim())
 					.filter(line => line.length > 0)
 			} else if (fileExtension === 'txt') {
 				// TXT format - one address per line
+				const text = await file.text()
 				importedAddresses = text
 					.split('\n')
 					.map(line => line.trim())
 					.filter(line => line.length > 0)
 			} else {
 				toast.error(
-					'Неподдерживаемый формат файла. Используйте CSV, TXT или JSON.'
+					'Неподдерживаемый формат файла. Используйте XLS, XLSX, CSV, TXT или JSON.'
 				)
 				return
 			}
@@ -241,6 +282,22 @@ export function RouteOptimizer() {
 			}))
 
 			setAddresses([...addresses, ...newAddresses])
+			
+			// If Excel data was imported, save it for smart optimization
+			if (excelLocations.length > 0) {
+				// Filter excel locations to only keep unique ones
+				const uniqueExcelLocations = excelLocations.filter(loc => 
+					uniqueImportedAddresses.includes(loc.address)
+				)
+				setExcelLocations(uniqueExcelLocations)
+				console.log('Excel locations saved for smart optimization:', uniqueExcelLocations)
+			} else {
+				// Clear excel locations if importing from non-Excel file
+				if (fileExtension !== 'xls' && fileExtension !== 'xlsx') {
+					setExcelLocations([])
+				}
+			}
+			
 			setOptimizedRoute([])
 			setRouteStats({})
 
@@ -294,9 +351,19 @@ export function RouteOptimizer() {
 		setClearMap(true) // Trigger map clearing
 
 		try {
+			// Check if we have Excel data for smart optimization
+			const useExcelOptimization = excelLocations.length > 0
+			
 			// Подготавливаем данные для отправки
 			const requestData: any = {
 				addresses: addresses.map(addr => addr.address),
+			}
+
+			// Если есть Excel данные, добавляем их
+			if (useExcelOptimization) {
+				requestData.locations = excelLocations
+				console.log('Using Excel data for smart optimization:', excelLocations)
+				toast.info('Используется умная оптимизация с учетом времени работы и VIP статусов')
 			}
 
 			// Если есть встречи, добавляем их в запрос
@@ -313,8 +380,13 @@ export function RouteOptimizer() {
 				}))
 			}
 
-			// Используем новую эндпоинт для оптимизации с учетом встреч
-			const response = await fetch('http://localhost:8000/optimize-with-meetings', {
+			// Выбираем endpoint в зависимости от типа данных
+			const endpoint = useExcelOptimization 
+				? 'http://localhost:8000/optimize-with-excel-data'
+				: 'http://localhost:8000/optimize-with-meetings'
+
+			// Используем соответствующий эндпоинт
+			const response = await fetch(endpoint, {
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',
@@ -566,7 +638,7 @@ export function RouteOptimizer() {
 							<input
 								ref={fileInputRef}
 								type='file'
-								accept='.csv,.txt,.json'
+								accept='.xls,.xlsx,.csv,.txt,.json'
 								onChange={importAddresses}
 								className='hidden'
 							/>
@@ -576,7 +648,7 @@ export function RouteOptimizer() {
 								className='w-full'
 							>
 								<Upload className='mr-2 h-4 w-4' />
-								Импорт из файла (CSV, TXT, JSON)
+								Импорт из файла (XLS, XLSX, CSV, TXT, JSON)
 							</Button>
 						</div>
 
