@@ -37,9 +37,20 @@ app.add_middleware(
 YANDEX_GEOCODER_API_KEY = "73db7a2c-01f6-4977-9fad-b47694d9609b"
 YANDEX_GEOCODER_URL = "https://geocode-maps.yandex.ru/1.x/"
 
+class Meeting(BaseModel):
+    id: str
+    address: str
+    title: str
+    start_time: str  # Format: "HH:MM"
+    end_time: str    # Format: "HH:MM"
+    duration: int    # in minutes
+    priority: str    # "high", "medium", "low"
+    coordinates: Optional[tuple] = None
+
 class OptimizeRequest(BaseModel):
     addresses: Optional[List[str]] = None
     addresses_with_time: Optional[List[dict]] = None
+    meetings: Optional[List[Meeting]] = None
 
 class OptimizeResponse(BaseModel):
     optimized_addresses: List[str]
@@ -47,6 +58,7 @@ class OptimizeResponse(BaseModel):
     total_time: Optional[float] = None
     savings: Optional[dict] = None
     traffic_info: Optional[List[dict]] = None  # New field for traffic information
+    meetings_schedule: Optional[List[dict]] = None  # New field for meeting schedule
 
 def haversine_distance(coord1: tuple, coord2: tuple) -> float:
     """
@@ -289,6 +301,274 @@ def get_traffic_info_for_route(coordinates: List[tuple], current_time: datetime)
     
     return traffic_info
 
+def filter_available_meetings(meetings: List[Meeting], current_time: datetime) -> List[Meeting]:
+    """
+    Фильтрует встречи, которые еще можно посетить
+    """
+    available_meetings = []
+    current_hour = current_time.hour
+    current_minute = current_time.minute
+    current_time_minutes = current_hour * 60 + current_minute
+    
+    for meeting in meetings:
+        # Парсим время встречи
+        start_hour, start_minute = map(int, meeting.start_time.split(':'))
+        end_hour, end_minute = map(int, meeting.end_time.split(':'))
+        
+        start_time_minutes = start_hour * 60 + start_minute
+        end_time_minutes = end_hour * 60 + end_minute
+        
+        # Проверяем, не закончилась ли встреча
+        # Встреча доступна, если текущее время меньше времени окончания встречи
+        if current_time_minutes < end_time_minutes:
+            available_meetings.append(meeting)
+            print(f"Backend - Available meeting: {meeting.title} at {meeting.start_time}-{meeting.end_time}")
+        else:
+            print(f"Backend - Skipped meeting (already ended): {meeting.title} at {meeting.start_time}-{meeting.end_time}")
+    
+    return available_meetings
+
+def calculate_travel_time_between_points(coord1: tuple, coord2: tuple, current_time: datetime) -> float:
+    """
+    Расчет времени в пути между двумя точками с учетом трафика
+    """
+    distance = haversine_distance(coord1, coord2)
+    traffic_level = traffic_predictor.predict_traffic_level(coord1, current_time)
+    
+    # Корректировка скорости с учетом трафика
+    base_speed = 40  # км/ч
+    traffic_speed = base_speed * (1 - traffic_level * 0.6)  # -60% при пробках
+    
+    # Время в минутах
+    travel_time = (distance / 1000) / traffic_speed * 60
+    return travel_time
+
+def optimize_route_with_meetings(addresses: List[str], meetings: List[Meeting], current_time: datetime) -> tuple:
+    """
+    Оптимизация маршрута с учетом встреч и их временных ограничений
+    """
+    # Фильтруем доступные встречи
+    available_meetings = filter_available_meetings(meetings, current_time)
+    
+    if not available_meetings:
+        # Если нет доступных встреч, используем обычную оптимизацию
+        if len(addresses) < 2:
+            return [], [], 0, [], []
+        
+        coordinates = []
+        for address in addresses:
+            coord = geocode_address(address)
+            if coord:
+                coordinates.append(coord)
+        
+        if len(coordinates) < 2:
+            return [], [], 0, [], []
+        
+        if len(coordinates) <= 8:
+            optimized_addresses, optimized_coords, optimized_distance = optimize_route_brute_force_with_traffic(
+                addresses, coordinates, current_time
+            )
+        else:
+            optimized_addresses, optimized_coords, optimized_distance = optimize_route_greedy_with_traffic(
+                addresses, coordinates, current_time
+            )
+        
+        # Создаем route_with_coords для обычной оптимизации
+        route_with_coords = []
+        for i, addr in enumerate(optimized_addresses):
+            if i < len(optimized_coords):
+                route_with_coords.append({
+                    "address": addr,
+                    "coordinates": optimized_coords[i]
+                })
+            else:
+                route_with_coords.append({
+                    "address": addr,
+                    "coordinates": None
+                })
+        
+        return optimized_addresses, optimized_coords, optimized_distance, [], route_with_coords
+    
+    # Геокодируем все адреса и встречи
+    all_locations = []
+    location_types = []  # 'address' or 'meeting'
+    location_data = []
+    
+    # Добавляем обычные адреса
+    for address in addresses:
+        coord = geocode_address(address)
+        if coord:
+            all_locations.append(coord)
+            location_types.append('address')
+            location_data.append({'address': address})
+    
+    # Добавляем встречи
+    for meeting in available_meetings:
+        if meeting.coordinates:
+            coord = meeting.coordinates
+            print(f"Backend - Using existing coordinates for meeting {meeting.title}: {coord}")
+        else:
+            coord = geocode_address(meeting.address)
+            print(f"Backend - Geocoded meeting {meeting.title}: {coord}")
+        
+        if coord:
+            all_locations.append(coord)
+            location_types.append('meeting')
+            location_data.append({
+                'meeting_id': meeting.id,
+                'address': meeting.address,
+                'title': meeting.title,
+                'start_time': meeting.start_time,
+                'end_time': meeting.end_time,
+                'duration': meeting.duration,
+                'priority': meeting.priority
+            })
+        else:
+            print(f"Backend - Failed to get coordinates for meeting {meeting.title}")
+    
+    if len(all_locations) < 2:
+        return [], [], 0, [], []
+    
+    # Сортируем встречи по приоритету и времени
+    meeting_indices = [i for i, t in enumerate(location_types) if t == 'meeting']
+    meeting_data = [location_data[i] for i in meeting_indices]
+    
+    # Сортируем по приоритету (high=3, medium=2, low=1), затем по времени
+    priority_order = {'high': 3, 'medium': 2, 'low': 1}
+    meeting_data.sort(key=lambda x: (
+        -priority_order.get(x['priority'], 0),  # Обратный порядок для убывания
+        x['start_time']
+    ))
+    
+    # Строим маршрут с учетом временных ограничений
+    route = []
+    route_coords = []
+    meeting_schedule = []
+    current_location = None
+    current_time_minutes = current_time.hour * 60 + current_time.minute
+    
+    print(f"Backend - Current time: {current_time.hour:02d}:{current_time.minute:02d} ({current_time_minutes} minutes)")
+    
+    # Начинаем с ближайшей к текущему времени встречи
+    for meeting_info in meeting_data:
+        meeting_idx = next(i for i, data in enumerate(location_data) if data.get('meeting_id') == meeting_info['meeting_id'])
+        meeting_coord = all_locations[meeting_idx]
+        
+        # Проверяем, успеваем ли мы на встречу
+        start_hour, start_minute = map(int, meeting_info['start_time'].split(':'))
+        start_time_minutes = start_hour * 60 + start_minute
+        
+        if current_location is None:
+            # Первая встреча - прибываем к времени начала встречи
+            arrival_time = start_time_minutes
+            print(f"Backend - First meeting {meeting_info['title']}: arriving at {meeting_info['start_time']}")
+        else:
+            # Рассчитываем время в пути от предыдущей встречи
+            travel_time = calculate_travel_time_between_points(current_location, meeting_coord, current_time)
+            arrival_time = current_time_minutes + travel_time
+            
+            print(f"Backend - Travel time to {meeting_info['title']}: {travel_time:.1f} minutes")
+            print(f"Backend - Current time: {current_time_minutes}, Arrival time: {arrival_time}, Meeting start: {start_time_minutes}")
+            
+            # Если не успеваем, прибываем к времени начала встречи
+            if arrival_time > start_time_minutes:
+                print(f"Backend - Warning: cannot reach meeting {meeting_info['title']} on time, arriving at {meeting_info['start_time']}")
+                arrival_time = start_time_minutes
+            else:
+                print(f"Backend - Can reach meeting {meeting_info['title']} on time")
+        
+        # Добавляем встречу в маршрут
+        route.append(meeting_info['address'])
+        route_coords.append(meeting_coord)
+        
+        # Обновляем текущее местоположение
+        current_location = meeting_coord
+        
+        # Время обновляется на время окончания встречи для следующей итерации
+        end_hour, end_minute = map(int, meeting_info['end_time'].split(':'))
+        end_time_minutes = end_hour * 60 + end_minute
+        current_time_minutes = end_time_minutes
+        
+        print(f"Backend - After meeting {meeting_info['title']}: current time updated to {end_hour:02d}:{end_minute:02d}")
+        
+        # Добавляем в расписание
+        arrival_hour = int(arrival_time // 60) % 24
+        arrival_minute = int(arrival_time % 60)
+        estimated_arrival = f"{arrival_hour:02d}:{arrival_minute:02d}"
+        
+        # Определяем статус: on_time если прибываем вовремя или раньше, late если опаздываем
+        status = 'on_time' if arrival_time <= start_time_minutes else 'late'
+        
+        meeting_schedule.append({
+            'meeting_id': meeting_info['meeting_id'],
+            'address': meeting_info['address'],
+            'start_time': meeting_info['start_time'],
+            'end_time': meeting_info['end_time'],
+            'estimated_arrival': estimated_arrival,
+            'status': status
+        })
+    
+    # Добавляем оставшиеся адреса (обычные адреса без временных ограничений)
+    remaining_addresses = []
+    remaining_coords = []
+    for i, (coord, loc_type, data) in enumerate(zip(all_locations, location_types, location_data)):
+        if loc_type == 'address' and data['address'] not in route:
+            remaining_addresses.append(data['address'])
+            remaining_coords.append(coord)
+    
+    print(f"Backend - remaining_addresses: {remaining_addresses}")
+    print(f"Backend - route so far: {route}")
+    
+    if remaining_addresses:
+        # Оптимизируем оставшиеся адреса
+        if len(remaining_coords) <= 8:
+            opt_addresses, opt_coords, opt_distance = optimize_route_brute_force_with_traffic(
+                remaining_addresses, remaining_coords, current_time
+            )
+        else:
+            opt_addresses, opt_coords, opt_distance = optimize_route_greedy_with_traffic(
+                remaining_addresses, remaining_coords, current_time
+            )
+        
+        route.extend(opt_addresses)
+        route_coords.extend(opt_coords)
+        
+        # Добавляем обычные адреса в расписание как "в любое время"
+        for addr in opt_addresses:
+            meeting_schedule.append({
+                'meeting_id': f"address_{len(meeting_schedule)}",
+                'address': addr,
+                'start_time': "В любое время",
+                'end_time': "В любое время", 
+                'estimated_arrival': "В любое время",
+                'status': 'on_time'
+            })
+    
+    # Рассчитываем общее расстояние
+    total_distance = calculate_traffic_aware_route_distance(route_coords, current_time)
+    
+    # Создаем список адресов с координатами для фронтенда
+    route_with_coords = []
+    for i, addr in enumerate(route):
+        if i < len(route_coords):
+            route_with_coords.append({
+                "address": addr,
+                "coordinates": route_coords[i]
+            })
+            print(f"Backend - Route point {i+1}: {addr} -> {route_coords[i]}")
+        else:
+            route_with_coords.append({
+                "address": addr,
+                "coordinates": None
+            })
+            print(f"Backend - Route point {i+1}: {addr} -> NO COORDINATES")
+    
+    print(f"Backend - route: {route}")
+    print(f"Backend - route_coords: {route_coords}")
+    print(f"Backend - route_with_coords: {route_with_coords}")
+    
+    return route, route_coords, total_distance, meeting_schedule, route_with_coords
+
 @app.get("/")
 async def root():
     return {"message": "Route Optimizer API", "status": "running"}
@@ -525,6 +805,76 @@ async def compare_optimization(request: OptimizeRequest):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Ошибка сравнения оптимизации: {str(e)}")
+
+@app.post("/optimize-with-meetings", response_model=OptimizeResponse)
+async def optimize_route_with_meetings_endpoint(request: OptimizeRequest):
+    """
+    Оптимизация маршрута с учетом встреч и их временных ограничений
+    """
+    current_time = datetime.now()
+    
+    # Подготавливаем данные
+    addresses = request.addresses or []
+    meetings = request.meetings or []
+    
+    if len(addresses) < 2 and len(meetings) == 0:
+        raise HTTPException(status_code=400, detail="Необходимо минимум 2 адреса или встречи")
+    
+    try:
+        # Оптимизируем маршрут с учетом встреч
+        optimized_addresses, optimized_coords, total_distance, meeting_schedule, route_with_coords = optimize_route_with_meetings(
+            addresses, meetings, current_time
+        )
+        
+        if not optimized_addresses:
+            raise HTTPException(status_code=400, detail="Не удалось построить маршрут")
+        
+        # Рассчитываем общее время
+        total_time = calculate_traffic_aware_time(optimized_coords, current_time)
+        
+        # Информация о трафике
+        traffic_info = get_traffic_info_for_route(optimized_coords, current_time)
+        
+        # Расчет экономии (если есть оригинальные адреса)
+        original_distance = 0
+        if len(addresses) >= 2:
+            original_coords = []
+            for address in addresses:
+                coord = geocode_address(address)
+                if coord:
+                    original_coords.append(coord)
+            
+            if len(original_coords) >= 2:
+                original_distance = calculate_route_distance(original_coords)
+        
+        distance_saved = original_distance - total_distance if original_distance > 0 else 0
+        time_saved = (distance_saved / 1000) * (60 / 40) * 60 if distance_saved > 0 else 0
+        
+        print(f"Optimized route with meetings:")
+        print(f"  - Addresses: {len(optimized_addresses)}")
+        print(f"  - Meetings scheduled: {len(meeting_schedule)}")
+        print(f"  - Total distance: {total_distance:.2f}m")
+        print(f"  - Total time: {total_time:.2f}s")
+        
+        # Создаем расширенный ответ с координатами
+        response_data = {
+            "optimized_addresses": optimized_addresses,
+            "optimized_route_with_coords": route_with_coords,
+            "total_distance": total_distance,
+            "total_time": total_time,
+            "savings": {
+                "distance": distance_saved,
+                "time": time_saved
+            },
+            "traffic_info": traffic_info,
+            "meetings_schedule": meeting_schedule
+        }
+        
+        return response_data
+        
+    except Exception as e:
+        print(f"Error in optimize_route_with_meetings: {e}")
+        raise HTTPException(status_code=500, detail=f"Ошибка оптимизации маршрута: {str(e)}")
 
 
 if __name__ == "__main__":

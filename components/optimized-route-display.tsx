@@ -2,6 +2,7 @@
 
 import { Clock, MapPin, TrendingDown } from "lucide-react"
 import { Card } from "@/components/ui/card"
+import { MeetingSchedule } from "./meeting-schedule"
 
 interface Address {
   id: string
@@ -17,9 +18,17 @@ interface OptimizedRouteDisplayProps {
     distance: number
     time: number
   }
+  meetingsSchedule?: Array<{
+    meeting_id: string
+    address: string
+    start_time: string
+    end_time: string
+    estimated_arrival: string
+    status: 'on_time' | 'late' | 'early'
+  }>
 }
 
-export function OptimizedRouteDisplay({ route, totalDistance, totalTime, savings }: OptimizedRouteDisplayProps) {
+export function OptimizedRouteDisplay({ route, totalDistance, totalTime, savings, meetingsSchedule }: OptimizedRouteDisplayProps) {
   if (route.length === 0) {
     return null
   }
@@ -87,6 +96,13 @@ export function OptimizedRouteDisplay({ route, totalDistance, totalTime, savings
           ))}
         </div>
       </div>
+
+      {/* Meeting Schedule */}
+      {meetingsSchedule && meetingsSchedule.length > 0 && (
+        <div className="mt-6">
+          <MeetingSchedule schedule={meetingsSchedule} />
+        </div>
+      )}
     </div>
   )
 }

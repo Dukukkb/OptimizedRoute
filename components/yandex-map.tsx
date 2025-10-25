@@ -164,7 +164,14 @@ export function YandexMap({ addresses, optimizedRoute, onAddressesGeocoded, clea
 
   // Draw optimized route
   useEffect(() => {
-    if (!mapInstanceRef.current || !window.ymaps || optimizedRoute.length < 2) return
+    if (!mapInstanceRef.current || !window.ymaps || optimizedRoute.length < 2) {
+      console.log('YandexMap - Skipping route draw:', { 
+        hasMap: !!mapInstanceRef.current, 
+        hasYmaps: !!window.ymaps, 
+        routeLength: optimizedRoute.length 
+      })
+      return
+    }
 
     const drawRoute = async () => {
       const map = mapInstanceRef.current
@@ -181,11 +188,53 @@ export function YandexMap({ addresses, optimizedRoute, onAddressesGeocoded, clea
         console.error("[v0] Error removing previous route:", err)
       }
 
-      const routeCoords = optimizedRoute.filter((addr) => addr.coordinates).map((addr) => addr.coordinates!)
-
-      if (routeCoords.length < 2) return
+      console.log('YandexMap - Starting route drawing for:', optimizedRoute)
+      
+      // Геокодируем все адреса из optimizedRoute
+      const geocodePromises = optimizedRoute.map(async (addr, index) => {
+        if (addr.coordinates) {
+          console.log(`YandexMap - Using existing coordinates for ${addr.address}:`, addr.coordinates)
+          return { coords: addr.coordinates, index }
+        }
+        
+        try {
+          console.log(`YandexMap - Geocoding ${addr.address}...`)
+          const result = await window.ymaps.geocode(addr.address)
+          const firstGeoObject = result.geoObjects.get(0)
+          if (firstGeoObject) {
+            const coords = firstGeoObject.geometry.getCoordinates()
+            console.log(`YandexMap - Geocoded ${addr.address}:`, coords)
+            return { coords, index }
+          }
+        } catch (err) {
+          console.error(`Error geocoding ${addr.address}:`, err)
+        }
+        return null
+      })
+      
+      const geocodedResults = await Promise.all(geocodePromises)
+      const validResults = geocodedResults.filter(result => result !== null)
+      
+      console.log('YandexMap - Geocoded results:', validResults)
+      
+      if (validResults.length < 2) {
+        console.log('YandexMap - Not enough valid coordinates after geocoding:', validResults.length)
+        return
+      }
+      
+      // Сортируем по индексу, чтобы сохранить порядок маршрута
+      validResults.sort((a, b) => a!.index - b!.index)
+      const routeCoords = validResults.map(result => result!.coords)
+      
+      console.log('YandexMap - Final route coordinates:', routeCoords)
+      
+      // Отладочная информация о координатах
+      routeCoords.forEach((coord, index) => {
+        console.log(`YandexMap - Point ${index + 1}: [${coord[0]}, ${coord[1]}]`)
+      })
 
       try {
+        console.log('YandexMap - Drawing route with coordinates:', routeCoords)
         const multiRoute = new window.ymaps.multiRouter.MultiRoute(
           {
             referencePoints: routeCoords,
@@ -200,13 +249,56 @@ export function YandexMap({ addresses, optimizedRoute, onAddressesGeocoded, clea
         )
 
         map.geoObjects.add(multiRoute)
+        console.log('YandexMap - Route added to map successfully')
+        
+        // Центрируем карту на маршруте
+        if (routeCoords.length > 0) {
+          console.log('YandexMap - Centering map on route...')
+          try {
+            const bounds = multiRoute.getBounds()
+            if (bounds) {
+              console.log('YandexMap - Using route bounds:', bounds)
+              map.setBounds(bounds, {
+                checkZoomRange: true,
+                zoomMargin: 20
+              })
+            } else {
+              console.log('YandexMap - Route bounds not available, using coordinates')
+              // Если границы маршрута недоступны, центрируем на всех точках
+              map.setBounds(routeCoords, {
+                checkZoomRange: true,
+                zoomMargin: 20
+              })
+            }
+          } catch (err) {
+            console.error("[v0] Error centering map:", err)
+            // Fallback: центрируем на первой точке
+            console.log('YandexMap - Fallback: centering on first point:', routeCoords[0])
+            map.setCenter(routeCoords[0], 12)
+          }
+          
+          // Дополнительная проверка через задержку для случаев, когда маршрут еще строится
+          setTimeout(() => {
+            try {
+              const bounds = multiRoute.getBounds()
+              if (bounds) {
+                map.setBounds(bounds, {
+                  checkZoomRange: true,
+                  zoomMargin: 20
+                })
+              }
+            } catch (err) {
+              console.error("[v0] Error in delayed centering:", err)
+            }
+          }, 2000)
+        }
       } catch (err) {
         console.error("[v0] Error drawing route:", err)
       }
     }
 
     drawRoute()
-  }, [optimizedRoute])
+  }, [optimizedRoute, clearMap])
 
   if (error) {
     return (

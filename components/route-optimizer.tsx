@@ -1,9 +1,11 @@
 'use client'
 
-import { AddressForm } from '@/components/address-form'
 import { AddressList } from '@/components/address-list'
 import { OptimizedRouteDisplay } from '@/components/optimized-route-display'
 import { RouteEditor } from '@/components/route-editor'
+import { Meeting, MeetingList } from '@/components/meeting-list'
+import { UnifiedForm } from '@/components/unified-form'
+import { useMemo } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -17,6 +19,9 @@ import {
 	Star,
 	Trash2,
 	Upload,
+	Calendar,
+	Clock,
+	MapPin,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -42,6 +47,14 @@ interface OptimizationResult {
 		distance: number
 		time: number
 	}
+	meetings_schedule?: {
+		meeting_id: string
+		address: string
+		start_time: string
+		end_time: string
+		estimated_arrival: string
+		status: 'on_time' | 'late' | 'early'
+	}[]
 }
 
 interface SavedRoute {
@@ -53,18 +66,32 @@ interface SavedRoute {
 
 export function RouteOptimizer() {
 	const [addresses, setAddresses] = useState<Address[]>([])
+	const [meetings, setMeetings] = useState<Meeting[]>([])
 	const [isOptimizing, setIsOptimizing] = useState(false)
 	const [optimizedRoute, setOptimizedRoute] = useState<Address[]>([])
 	const [routeStats, setRouteStats] = useState<{
 		totalDistance?: number
 		totalTime?: number
 		savings?: { distance: number; time: number }
+		meetingsSchedule?: OptimizationResult['meetings_schedule']
 	}>({})
 	const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([])
 	const [routeName, setRouteName] = useState('')
 	const [showSaveDialog, setShowSaveDialog] = useState(false)
+	const [editingMeeting, setEditingMeeting] = useState<Meeting | null>(null)
 	const [clearMap, setClearMap] = useState(false)
+	const [currentTime, setCurrentTime] = useState(new Date())
 	const fileInputRef = useRef<HTMLInputElement>(null)
+
+	// Мемоизированный список всех адресов (обычные + встречи)
+	const allAddresses = useMemo(() => [
+		...addresses,
+		...meetings.map(meeting => ({
+			id: meeting.id,
+			address: meeting.address,
+			coordinates: meeting.coordinates
+		}))
+	], [addresses, meetings])
 
 	// Load saved routes from localStorage on mount
 	useEffect(() => {
@@ -76,6 +103,15 @@ export function RouteOptimizer() {
 				console.error('Error loading saved routes:', error)
 			}
 		}
+	}, [])
+
+	// Update current time every minute
+	useEffect(() => {
+		const interval = setInterval(() => {
+			setCurrentTime(new Date())
+		}, 60000) // Update every minute
+
+		return () => clearInterval(interval)
 	}, [])
 
 	const addAddress = (address: string) => {
@@ -98,6 +134,34 @@ export function RouteOptimizer() {
 		// Clear optimized route when addresses change
 		setOptimizedRoute([])
 		setRouteStats({})
+	}
+
+	const addMeeting = (meetingData: Omit<Meeting, 'id'>) => {
+		const newMeeting: Meeting = {
+			...meetingData,
+			id: Date.now().toString(),
+		}
+		setMeetings([...meetings, newMeeting])
+		toast.success('Встреча добавлена!')
+	}
+
+	const updateMeeting = (updatedMeeting: Meeting) => {
+		setMeetings(meetings.map(m => m.id === updatedMeeting.id ? updatedMeeting : m))
+		setEditingMeeting(null)
+		toast.success('Встреча обновлена!')
+	}
+
+	const removeMeeting = (id: string) => {
+		setMeetings(meetings.filter(m => m.id !== id))
+		toast.success('Встреча удалена!')
+	}
+
+	const editMeeting = (meeting: Meeting) => {
+		setEditingMeeting(meeting)
+	}
+
+	const cancelEdit = () => {
+		setEditingMeeting(null)
 	}
 
 	const importAddresses = async (
@@ -217,8 +281,8 @@ export function RouteOptimizer() {
 	)
 
 	const optimizeRoute = async () => {
-		if (addresses.length < 2) {
-			toast.error('Добавьте минимум 2 адреса для оптимизации маршрута')
+		if (addresses.length < 2 && meetings.length === 0) {
+			toast.error('Добавьте минимум 2 адреса или встречи для оптимизации маршрута')
 			return
 		}
 
@@ -230,15 +294,32 @@ export function RouteOptimizer() {
 		setClearMap(true) // Trigger map clearing
 
 		try {
-			// Используем только ML оптимизацию с учетом трафика
-			const response = await fetch('http://localhost:8000/optimize-with-traffic', {
+			// Подготавливаем данные для отправки
+			const requestData: any = {
+				addresses: addresses.map(addr => addr.address),
+			}
+
+			// Если есть встречи, добавляем их в запрос
+			if (meetings.length > 0) {
+				requestData.meetings = meetings.map(meeting => ({
+					id: meeting.id,
+					address: meeting.address,
+					title: meeting.title,
+					start_time: meeting.startTime,
+					end_time: meeting.endTime,
+					duration: meeting.duration,
+					priority: meeting.priority,
+					coordinates: meeting.coordinates
+				}))
+			}
+
+			// Используем новую эндпоинт для оптимизации с учетом встреч
+			const response = await fetch('http://localhost:8000/optimize-with-meetings', {
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',
 				},
-				body: JSON.stringify({
-					addresses: addresses.map(addr => addr.address),
-				}),
+				body: JSON.stringify(requestData),
 			})
 
 			if (!response.ok) {
@@ -249,14 +330,35 @@ export function RouteOptimizer() {
 
 			const data = await response.json()
 			
-			// Преобразуем адреса обратно в объекты с id
-			const optimizedAddresses = data.optimized_addresses.map(
+			// Используем координаты из ответа бэкенда
+			const optimizedAddresses = data.optimized_route_with_coords?.map(
+				(item: any, index: number) => ({
+					id: `opt-${index}`,
+					address: item.address,
+					coordinates: item.coordinates
+				})
+			) || data.optimized_addresses.map(
 				(addr: string, index: number) => {
 					const found = addresses.find(a => a.address === addr)
-					return found || { id: `opt-${index}`, address: addr }
+					if (found) {
+						return found
+					}
+					
+					// Если адрес не найден в исходном списке, ищем в встречах
+					const meetingFound = meetings.find(m => m.address === addr)
+					if (meetingFound && meetingFound.coordinates) {
+						return { 
+							id: `meeting-${meetingFound.id}`, 
+							address: addr, 
+							coordinates: meetingFound.coordinates 
+						}
+					}
+					
+					return { id: `opt-${index}`, address: addr }
 				}
 			)
 
+			console.log('RouteOptimizer - optimizedAddresses:', optimizedAddresses)
 			setOptimizedRoute(optimizedAddresses)
 			// Сохраняем оригинальный оптимизированный маршрут для сброса
 			window.originalOptimizedRoute = [...optimizedAddresses]
@@ -264,11 +366,15 @@ export function RouteOptimizer() {
 				totalDistance: data.total_distance,
 				totalTime: data.total_time,
 				savings: data.savings,
+				meetingsSchedule: data.meetings_schedule,
 			})
 			setClearMap(false) // Reset clear flag
 			
 			// Показываем результат
-			toast.success('🤖 ML оптимизация завершена! Маршрут построен с учетом трафика')
+			const message = meetings.length > 0 
+				? '🤖 Оптимизация с учетом встреч завершена! Маршрут построен с учетом времени и приоритетов'
+				: '🤖 ML оптимизация завершена! Маршрут построен с учетом трафика'
+			toast.success(message)
 		} catch (error) {
 			console.error('Error optimizing route:', error)
 			setClearMap(false) // Reset clear flag on error
@@ -432,21 +538,30 @@ export function RouteOptimizer() {
 			{/* Main Content */}
 			<section className='container mx-auto px-4 pb-12'>
 				<div className='mx-auto grid max-w-7xl gap-6 lg:grid-cols-2'>
-					{/* Address Management Panel */}
+					{/* Address and Meeting Management Panel */}
 					<Card className='p-6 shadow-lg'>
 						<div className='mb-6'>
 							<h3 className='text-xl font-semibold text-foreground'>
-								Управление адресами
+								Управление маршрутом
 							</h3>
 							<p className='mt-1 text-sm text-muted-foreground'>
-								Добавьте адреса для построения оптимального маршрута
+								Добавьте минимум 2 адреса или встречи для построения оптимального маршрута
 							</p>
 						</div>
 
+						{/* Unified Form with Dropdown */}
 						<div className='mb-4'>
-							<AddressForm onAddAddress={addAddress} />
+							<UnifiedForm 
+								onAddAddress={addAddress}
+								onAddMeeting={addMeeting}
+								onUpdateMeeting={updateMeeting}
+								editingMeeting={editingMeeting}
+								onEditMeeting={editMeeting}
+								onCancelEdit={cancelEdit}
+							/>
 						</div>
 
+						{/* Import File */}
 						<div className='mb-4'>
 							<input
 								ref={fileInputRef}
@@ -465,8 +580,28 @@ export function RouteOptimizer() {
 							</Button>
 						</div>
 
+						{/* Address List */}
+						<div className='mb-6'>
+							<AddressList
+								addresses={addresses}
+								onRemoveAddress={removeAddress}
+							/>
+						</div>
+
+						{/* Meeting List */}
+						{meetings.length > 0 && (
+							<div className='mb-6'>
+								<MeetingList
+									meetings={meetings}
+									onRemoveMeeting={removeMeeting}
+									onEditMeeting={editMeeting}
+									currentTime={currentTime}
+								/>
+							</div>
+						)}
+
 						{/* Save Route Section */}
-						{addresses.length > 0 && (
+						{(addresses.length > 0 || meetings.length > 0) && (
 							<div className='mb-6'>
 								{!showSaveDialog ? (
 									<Button
@@ -552,16 +687,9 @@ export function RouteOptimizer() {
 							</div>
 						)}
 
-						<div className='mb-6'>
-							<AddressList
-								addresses={addresses}
-								onRemoveAddress={removeAddress}
-							/>
-						</div>
-
 						<Button
 							onClick={optimizeRoute}
-							disabled={addresses.length < 2 || isOptimizing}
+							disabled={(addresses.length + meetings.length < 2) || isOptimizing}
 							className='w-full'
 							size='lg'
 						>
@@ -592,7 +720,7 @@ export function RouteOptimizer() {
 
 						<div className='mb-6 aspect-square w-full overflow-hidden rounded-lg'>
 							<YandexMap
-								addresses={addresses}
+								addresses={allAddresses}
 								optimizedRoute={optimizedRoute}
 								onAddressesGeocoded={handleAddressesGeocoded}
 								clearMap={clearMap}
@@ -614,10 +742,12 @@ export function RouteOptimizer() {
 							totalDistance={routeStats.totalDistance}
 							totalTime={routeStats.totalTime}
 							savings={routeStats.savings}
+							meetingsSchedule={routeStats.meetingsSchedule}
 						/>
 					</Card>
 				</div>
 			</section>
+
 
 		</div>
 	)
