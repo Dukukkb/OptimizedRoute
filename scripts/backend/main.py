@@ -998,25 +998,32 @@ async def optimize_route_with_excel_data(request: OptimizeRequest):
                 'is_lunch_time': scored_loc['is_lunch_time']
             })
         
-        # Calculate total distance and time
+        # Calculate total distance and time WITH Random Forest traffic prediction
         optimized_coords = [scored_loc['coords'] for scored_loc in scored_locations]
         total_distance = calculate_route_distance(optimized_coords)
-        total_time = (total_distance / 1000) * (60 / 40) * 60  # Average speed 40 km/h
+        
+        # Use Random Forest to predict traffic and calculate realistic time
+        total_time = calculate_traffic_aware_time(optimized_coords, current_time)
+        print(f"🤖 Using Random Forest ML model for traffic-aware time calculation")
         
         # Calculate savings (compare with original order)
         original_coords = [(loc.latitude, loc.longitude) for loc in locations]
         original_distance = calculate_route_distance(original_coords)
+        
+        # Calculate original time WITH Random Forest too (for fair comparison)
+        original_time = calculate_traffic_aware_time(original_coords, current_time)
+        
         distance_saved = original_distance - total_distance if original_distance > 0 else 0
-        time_saved = (distance_saved / 1000) * (60 / 40) * 60 if distance_saved > 0 else 0
+        time_saved = original_time - total_time if original_time > 0 else 0
         
         print(f"\n✅ Smart optimization completed:")
         print(f"  - Route optimized with traffic prediction")
         print(f"  - VIP clients prioritized")
         print(f"  - Lunch breaks avoided")
-        print(f"  - Total distance: {total_distance:.2f}m")
-        print(f"  - Estimated time: {total_time:.2f}s")
-        print(f"  - Distance saved: {distance_saved:.2f}m")
-        print(f"  - Time saved: {time_saved:.2f}s")
+        print(f"  - Total distance: {total_distance:.2f}m ({total_distance/1000:.1f} km)")
+        print(f"  - Total time: {total_time:.0f}s ({total_time/60:.1f} min) 🤖 ML-predicted")
+        print(f"  - Distance saved: {distance_saved:.2f}m ({distance_saved/1000:.1f} km)")
+        print(f"  - Time saved: {time_saved:.0f}s ({time_saved/60:.1f} min) 🤖 ML-predicted")
         
         return {
             "optimized_addresses": optimized_addresses,
