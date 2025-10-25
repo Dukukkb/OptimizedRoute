@@ -1003,18 +1003,30 @@ async def optimize_route_with_excel_data(request: OptimizeRequest):
         total_distance = calculate_route_distance(optimized_coords)
         total_time = (total_distance / 1000) * (60 / 40) * 60  # Average speed 40 km/h
         
+        # Calculate savings (compare with original order)
+        original_coords = [(loc.latitude, loc.longitude) for loc in locations]
+        original_distance = calculate_route_distance(original_coords)
+        distance_saved = original_distance - total_distance if original_distance > 0 else 0
+        time_saved = (distance_saved / 1000) * (60 / 40) * 60 if distance_saved > 0 else 0
+        
         print(f"\n✅ Smart optimization completed:")
         print(f"  - Route optimized with traffic prediction")
         print(f"  - VIP clients prioritized")
         print(f"  - Lunch breaks avoided")
         print(f"  - Total distance: {total_distance:.2f}m")
         print(f"  - Estimated time: {total_time:.2f}s")
+        print(f"  - Distance saved: {distance_saved:.2f}m")
+        print(f"  - Time saved: {time_saved:.2f}s")
         
         return {
             "optimized_addresses": optimized_addresses,
             "optimized_route_with_coords": route_with_coords,
             "total_distance": total_distance,
             "total_time": total_time,
+            "savings": {
+                "distance": distance_saved,
+                "time": time_saved
+            },
             "optimization_method": "smart_excel_ml",
             "current_time": current_time_str
         }
