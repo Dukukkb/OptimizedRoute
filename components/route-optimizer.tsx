@@ -1,230 +1,564 @@
-"use client"
+'use client'
 
-import { useState, useCallback } from "react"
-import { Card } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { Navigation, Loader2, Download } from "lucide-react"
-import { AddressForm } from "@/components/address-form"
-import { AddressList } from "@/components/address-list"
-import { OptimizedRouteDisplay } from "@/components/optimized-route-display"
-import { YandexMap } from "@/components/yandex-map"
+import { AddressForm } from '@/components/address-form'
+import { AddressList } from '@/components/address-list'
+import { OptimizedRouteDisplay } from '@/components/optimized-route-display'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { YandexMap } from '@/components/yandex-map'
+import {
+	Bookmark,
+	Download,
+	Loader2,
+	Navigation,
+	Star,
+	Trash2,
+	Upload,
+} from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
 interface Address {
-  id: string
-  address: string
-  coordinates?: [number, number]
+	id: string
+	address: string
+	coordinates?: [number, number]
 }
 
 interface OptimizationResult {
-  optimized_addresses: string[]
-  total_distance?: number
-  total_time?: number
-  savings?: {
-    distance: number
-    time: number
-  }
+	optimized_addresses: string[]
+	total_distance?: number
+	total_time?: number
+	savings?: {
+		distance: number
+		time: number
+	}
+}
+
+interface SavedRoute {
+	id: string
+	name: string
+	addresses: string[]
+	createdAt: string
 }
 
 export function RouteOptimizer() {
-  const [addresses, setAddresses] = useState<Address[]>([])
-  const [isOptimizing, setIsOptimizing] = useState(false)
-  const [optimizedRoute, setOptimizedRoute] = useState<Address[]>([])
-  const [routeStats, setRouteStats] = useState<{
-    totalDistance?: number
-    totalTime?: number
-    savings?: { distance: number; time: number }
-  }>({})
+	const [addresses, setAddresses] = useState<Address[]>([])
+	const [isOptimizing, setIsOptimizing] = useState(false)
+	const [optimizedRoute, setOptimizedRoute] = useState<Address[]>([])
+	const [routeStats, setRouteStats] = useState<{
+		totalDistance?: number
+		totalTime?: number
+		savings?: { distance: number; time: number }
+	}>({})
+	const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([])
+	const [routeName, setRouteName] = useState('')
+	const [showSaveDialog, setShowSaveDialog] = useState(false)
+	const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const addAddress = (address: string) => {
-    const newAddr: Address = {
-      id: Date.now().toString(),
-      address: address,
-    }
-    setAddresses([...addresses, newAddr])
-    // Clear optimized route when addresses change
-    setOptimizedRoute([])
-    setRouteStats({})
-  }
+	// Load saved routes from localStorage on mount
+	useEffect(() => {
+		const saved = localStorage.getItem('savedRoutes')
+		if (saved) {
+			try {
+				setSavedRoutes(JSON.parse(saved))
+			} catch (error) {
+				console.error('Error loading saved routes:', error)
+			}
+		}
+	}, [])
 
-  const removeAddress = (id: string) => {
-    setAddresses(addresses.filter((addr) => addr.id !== id))
-    setOptimizedRoute([])
-    setRouteStats({})
-  }
+	const addAddress = (address: string) => {
+		// Check for duplicates (case-insensitive and trimmed)
+		const normalizedAddress = address.trim().toLowerCase()
+		const isDuplicate = addresses.some(
+			addr => addr.address.trim().toLowerCase() === normalizedAddress
+		)
 
-  const handleAddressesGeocoded = useCallback((geocodedAddresses: Address[]) => {
-    setAddresses((prev) => {
-      return prev.map((addr) => {
-        const geocoded = geocodedAddresses.find((g) => g.id === addr.id)
-        return geocoded || addr
-      })
-    })
-  }, [])
+		if (isDuplicate) {
+			toast.error('Этот адрес уже добавлен в список')
+			return
+		}
 
-  const optimizeRoute = async () => {
-    if (addresses.length < 2) {
-      alert("Добавьте минимум 2 адреса для оптимизации маршрута")
-      return
-    }
+		const newAddr: Address = {
+			id: Date.now().toString(),
+			address: address,
+		}
+		setAddresses([...addresses, newAddr])
+		// Clear optimized route when addresses change
+		setOptimizedRoute([])
+		setRouteStats({})
+	}
 
-    setIsOptimizing(true)
+	const importAddresses = async (
+		event: React.ChangeEvent<HTMLInputElement>
+	) => {
+		const file = event.target.files?.[0]
+		if (!file) return
 
-    try {
-      const response = await fetch("http://localhost:8000/optimize", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          addresses: addresses.map((addr) => addr.address),
-        }),
-      })
+		const fileExtension = file.name.split('.').pop()?.toLowerCase()
 
-      if (!response.ok) {
-        throw new Error("Ошибка оптимизации маршрута")
-      }
+		try {
+			const text = await file.text()
+			let importedAddresses: string[] = []
 
-      const data: OptimizationResult = await response.json()
+			if (fileExtension === 'json') {
+				// JSON format
+				const data = JSON.parse(text)
+				if (Array.isArray(data)) {
+					importedAddresses = data
+				} else if (data.addresses && Array.isArray(data.addresses)) {
+					importedAddresses = data.addresses
+				} else {
+					throw new Error('Неверный формат JSON файла')
+				}
+			} else if (fileExtension === 'csv') {
+				// CSV format - split by lines and handle commas
+				importedAddresses = text
+					.split('\n')
+					.map(line => line.trim())
+					.filter(line => line.length > 0)
+			} else if (fileExtension === 'txt') {
+				// TXT format - one address per line
+				importedAddresses = text
+					.split('\n')
+					.map(line => line.trim())
+					.filter(line => line.length > 0)
+			} else {
+				toast.error(
+					'Неподдерживаемый формат файла. Используйте CSV, TXT или JSON.'
+				)
+				return
+			}
 
-      const optimized = data.optimized_addresses || []
-      const optimizedAddresses = optimized.map((addr: string, index: number) => {
-        const found = addresses.find((a) => a.address === addr)
-        return found || { id: `opt-${index}`, address: addr }
-      })
+			// Filter out duplicates
+			const existingAddressesNormalized = addresses.map(addr =>
+				addr.address.trim().toLowerCase()
+			)
+			const uniqueImportedAddresses: string[] = []
+			const seenAddresses = new Set<string>()
+			let duplicatesCount = 0
 
-      setOptimizedRoute(optimizedAddresses)
-      setRouteStats({
-        totalDistance: data.total_distance,
-        totalTime: data.total_time,
-        savings: data.savings,
-      })
-    } catch (error) {
-      console.error("Error optimizing route:", error)
-      alert("Не удалось оптимизировать маршрут. Проверьте подключение к серверу.")
-    } finally {
-      setIsOptimizing(false)
-    }
-  }
+			for (const address of importedAddresses) {
+				const normalizedAddress = address.trim().toLowerCase()
 
-  const exportRoute = () => {
-    const routeData = {
-      addresses: addresses.map((a) => a.address),
-      optimizedRoute: optimizedRoute.map((a) => a.address),
-      stats: routeStats,
-      exportedAt: new Date().toISOString(),
-    }
-    const blob = new Blob([JSON.stringify(routeData, null, 2)], { type: "application/json" })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement("a")
-    a.href = url
-    a.download = `route-${Date.now()}.json`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
+				// Check if already exists in current list or already seen in import
+				if (
+					existingAddressesNormalized.includes(normalizedAddress) ||
+					seenAddresses.has(normalizedAddress)
+				) {
+					duplicatesCount++
+					continue
+				}
 
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-background via-secondary/20 to-background">
-      {/* Header */}
-      <header className="border-b border-border/50 bg-background/80 backdrop-blur-sm">
-        <div className="container mx-auto px-4 py-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary">
-                <Navigation className="h-6 w-6 text-primary-foreground" />
-              </div>
-              <div>
-                <h1 className="text-2xl font-bold text-foreground">Центр-Инвест</h1>
-                <p className="text-sm text-muted-foreground">Оптимизация маршрутов</p>
-              </div>
-            </div>
-            {optimizedRoute.length > 0 && (
-              <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={exportRoute}>
-                  <Download className="mr-2 h-4 w-4" />
-                  Экспорт
-                </Button>
-              </div>
-            )}
-          </div>
-        </div>
-      </header>
+				uniqueImportedAddresses.push(address)
+				seenAddresses.add(normalizedAddress)
+			}
 
-      {/* Hero Section */}
-      <section className="container mx-auto px-4 py-12">
-        <div className="mx-auto max-w-4xl text-center">
-          <h2 className="text-balance text-4xl font-bold tracking-tight text-foreground sm:text-5xl">
-            Интеллектуальное управление временем
-          </h2>
-          <p className="mt-4 text-pretty text-lg leading-relaxed text-muted-foreground">
-            Предприниматель каждый день находится в постоянном движении: встречи с клиентами, решение задач в разных
-            концах города, поездки для оформления документов. Оптимизируйте свои маршруты и экономьте самый ценный
-            ресурс — время.
-          </p>
-        </div>
-      </section>
+			if (uniqueImportedAddresses.length === 0) {
+				toast.info('Все адреса из файла уже присутствуют в списке')
+				return
+			}
 
-      {/* Main Content */}
-      <section className="container mx-auto px-4 pb-12">
-        <div className="mx-auto grid max-w-7xl gap-6 lg:grid-cols-2">
-          {/* Address Management Panel */}
-          <Card className="p-6 shadow-lg">
-            <div className="mb-6">
-              <h3 className="text-xl font-semibold text-foreground">Управление адресами</h3>
-              <p className="mt-1 text-sm text-muted-foreground">Добавьте адреса для построения оптимального маршрута</p>
-            </div>
+			// Add unique imported addresses to the list
+			const newAddresses = uniqueImportedAddresses.map((address, index) => ({
+				id: `${Date.now()}-${index}`,
+				address: address,
+			}))
 
-            <div className="mb-6">
-              <AddressForm onAddAddress={addAddress} />
-            </div>
+			setAddresses([...addresses, ...newAddresses])
+			setOptimizedRoute([])
+			setRouteStats({})
 
-            <div className="mb-6">
-              <AddressList addresses={addresses} onRemoveAddress={removeAddress} />
-            </div>
+			if (duplicatesCount > 0) {
+				toast.success(
+					`Импортировано ${newAddresses.length} адресов. Пропущено дубликатов: ${duplicatesCount}`
+				)
+			} else {
+				toast.success(`Успешно импортировано ${newAddresses.length} адресов`)
+			}
+		} catch (error) {
+			console.error('Error importing file:', error)
+			toast.error('Ошибка при чтении файла. Проверьте формат файла.')
+		}
 
-            <Button
-              onClick={optimizeRoute}
-              disabled={addresses.length < 2 || isOptimizing}
-              className="w-full"
-              size="lg"
-            >
-              {isOptimizing ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Оптимизация...
-                </>
-              ) : (
-                <>
-                  <Navigation className="mr-2 h-4 w-4" />
-                  Оптимизировать маршрут
-                </>
-              )}
-            </Button>
-          </Card>
+		// Reset file input
+		if (fileInputRef.current) {
+			fileInputRef.current.value = ''
+		}
+	}
 
-          {/* Map and Optimized Route Panel */}
-          <Card className="p-6 shadow-lg">
-            <div className="mb-6">
-              <h3 className="text-xl font-semibold text-foreground">Карта маршрута</h3>
-              <p className="mt-1 text-sm text-muted-foreground">Визуализация оптимального маршрута</p>
-            </div>
+	const removeAddress = (id: string) => {
+		setAddresses(addresses.filter(addr => addr.id !== id))
+		setOptimizedRoute([])
+		setRouteStats({})
+	}
 
-            <div className="mb-6 aspect-square w-full overflow-hidden rounded-lg">
-              <YandexMap
-                addresses={addresses}
-                optimizedRoute={optimizedRoute}
-                onAddressesGeocoded={handleAddressesGeocoded}
-              />
-            </div>
+	const handleAddressesGeocoded = useCallback(
+		(geocodedAddresses: Address[]) => {
+			setAddresses(prev => {
+				return prev.map(addr => {
+					const geocoded = geocodedAddresses.find(g => g.id === addr.id)
+					return geocoded || addr
+				})
+			})
+		},
+		[]
+	)
 
-            <OptimizedRouteDisplay
-              route={optimizedRoute}
-              totalDistance={routeStats.totalDistance}
-              totalTime={routeStats.totalTime}
-              savings={routeStats.savings}
-            />
-          </Card>
-        </div>
-      </section>
-    </div>
-  )
+	const optimizeRoute = async () => {
+		if (addresses.length < 2) {
+			toast.error('Добавьте минимум 2 адреса для оптимизации маршрута')
+			return
+		}
+
+		setIsOptimizing(true)
+
+		try {
+			const response = await fetch('http://localhost:8000/optimize', {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify({
+					addresses: addresses.map(addr => addr.address),
+				}),
+			})
+
+			if (!response.ok) {
+				throw new Error('Ошибка оптимизации маршрута')
+			}
+
+			const data: OptimizationResult = await response.json()
+
+			const optimized = data.optimized_addresses || []
+			const optimizedAddresses = optimized.map(
+				(addr: string, index: number) => {
+					const found = addresses.find(a => a.address === addr)
+					return found || { id: `opt-${index}`, address: addr }
+				}
+			)
+
+			setOptimizedRoute(optimizedAddresses)
+			setRouteStats({
+				totalDistance: data.total_distance,
+				totalTime: data.total_time,
+				savings: data.savings,
+			})
+			toast.success('Маршрут успешно оптимизирован!')
+		} catch (error) {
+			console.error('Error optimizing route:', error)
+			toast.error(
+				'Не удалось оптимизировать маршрут. Проверьте подключение к серверу.'
+			)
+		} finally {
+			setIsOptimizing(false)
+		}
+	}
+
+	const exportRoute = () => {
+		const routeData = {
+			addresses: addresses.map(a => a.address),
+			optimizedRoute: optimizedRoute.map(a => a.address),
+			stats: routeStats,
+			exportedAt: new Date().toISOString(),
+		}
+		const blob = new Blob([JSON.stringify(routeData, null, 2)], {
+			type: 'application/json',
+		})
+		const url = URL.createObjectURL(blob)
+		const a = document.createElement('a')
+		a.href = url
+		a.download = `route-${Date.now()}.json`
+		a.click()
+		URL.revokeObjectURL(url)
+		toast.success('Маршрут успешно экспортирован!')
+	}
+
+	const saveCurrentRoute = () => {
+		if (!routeName.trim()) {
+			toast.error('Введите название маршрута')
+			return
+		}
+
+		if (addresses.length === 0) {
+			toast.error('Добавьте хотя бы один адрес')
+			return
+		}
+
+		// Remove duplicates from addresses before saving (shouldn't happen, but just in case)
+		const uniqueAddresses = addresses
+			.map(a => a.address)
+			.filter(
+				(address, index, self) =>
+					self.findIndex(
+						a => a.trim().toLowerCase() === address.trim().toLowerCase()
+					) === index
+			)
+
+		const newRoute: SavedRoute = {
+			id: Date.now().toString(),
+			name: routeName.trim(),
+			addresses: uniqueAddresses,
+			createdAt: new Date().toISOString(),
+		}
+
+		const updatedRoutes = [...savedRoutes, newRoute]
+		setSavedRoutes(updatedRoutes)
+		localStorage.setItem('savedRoutes', JSON.stringify(updatedRoutes))
+
+		setRouteName('')
+		setShowSaveDialog(false)
+		toast.success(`Маршрут "${newRoute.name}" сохранен в избранное!`)
+	}
+
+	const loadSavedRoute = (route: SavedRoute) => {
+		const loadedAddresses = route.addresses.map((address, index) => ({
+			id: `${Date.now()}-${index}`,
+			address: address,
+		}))
+
+		setAddresses(loadedAddresses)
+		setOptimizedRoute([])
+		setRouteStats({})
+		toast.success(`Маршрут "${route.name}" загружен!`)
+	}
+
+	const deleteSavedRoute = (routeId: string) => {
+		const route = savedRoutes.find(r => r.id === routeId)
+		if (!route) return
+
+		const updatedRoutes = savedRoutes.filter(r => r.id !== routeId)
+		setSavedRoutes(updatedRoutes)
+		localStorage.setItem('savedRoutes', JSON.stringify(updatedRoutes))
+		toast.success(`Маршрут "${route.name}" удален из избранного`)
+	}
+
+	return (
+		<div className='min-h-screen bg-gradient-to-br from-background via-secondary/20 to-background'>
+			{/* Header */}
+			<header className='border-b border-border/50 bg-background/80 backdrop-blur-sm'>
+				<div className='container mx-auto px-4 py-6'>
+					<div className='flex items-center justify-between'>
+						<div className='flex items-center gap-3'>
+							<div className='flex h-12 w-12 items-center justify-center rounded-xl bg-primary'>
+								<Navigation className='h-6 w-6 text-primary-foreground' />
+							</div>
+							<div>
+								<h1 className='text-2xl font-bold text-foreground'>
+									Центр-Инвест
+								</h1>
+								<p className='text-sm text-muted-foreground'>
+									Оптимизация маршрутов
+								</p>
+							</div>
+						</div>
+						{optimizedRoute.length > 0 && (
+							<div className='flex gap-2'>
+								<Button variant='outline' size='sm' onClick={exportRoute}>
+									<Download className='mr-2 h-4 w-4' />
+									Экспорт
+								</Button>
+							</div>
+						)}
+					</div>
+				</div>
+			</header>
+
+			{/* Hero Section */}
+			<section className='container mx-auto px-4 py-12'>
+				<div className='mx-auto max-w-4xl text-center'>
+					<h2 className='text-balance text-4xl font-bold tracking-tight text-foreground sm:text-5xl'>
+						Интеллектуальное управление временем
+					</h2>
+					<p className='mt-4 text-pretty text-lg leading-relaxed text-muted-foreground'>
+						Предприниматель каждый день находится в постоянном движении: встречи
+						с клиентами, решение задач в разных концах города, поездки для
+						оформления документов. Оптимизируйте свои маршруты и экономьте самый
+						ценный ресурс — время.
+					</p>
+				</div>
+			</section>
+
+			{/* Main Content */}
+			<section className='container mx-auto px-4 pb-12'>
+				<div className='mx-auto grid max-w-7xl gap-6 lg:grid-cols-2'>
+					{/* Address Management Panel */}
+					<Card className='p-6 shadow-lg'>
+						<div className='mb-6'>
+							<h3 className='text-xl font-semibold text-foreground'>
+								Управление адресами
+							</h3>
+							<p className='mt-1 text-sm text-muted-foreground'>
+								Добавьте адреса для построения оптимального маршрута
+							</p>
+						</div>
+
+						<div className='mb-4'>
+							<AddressForm onAddAddress={addAddress} />
+						</div>
+
+						<div className='mb-4'>
+							<input
+								ref={fileInputRef}
+								type='file'
+								accept='.csv,.txt,.json'
+								onChange={importAddresses}
+								className='hidden'
+							/>
+							<Button
+								variant='outline'
+								onClick={() => fileInputRef.current?.click()}
+								className='w-full'
+							>
+								<Upload className='mr-2 h-4 w-4' />
+								Импорт из файла (CSV, TXT, JSON)
+							</Button>
+						</div>
+
+						{/* Save Route Section */}
+						{addresses.length > 0 && (
+							<div className='mb-6'>
+								{!showSaveDialog ? (
+									<Button
+										variant='outline'
+										onClick={() => setShowSaveDialog(true)}
+										className='w-full'
+									>
+										<Star className='mr-2 h-4 w-4' />
+										Сохранить в избранное
+									</Button>
+								) : (
+									<div className='space-y-2 rounded-lg border border-border bg-secondary/20 p-4'>
+										<Label htmlFor='route-name' className='text-sm font-medium'>
+											Название маршрута
+										</Label>
+										<Input
+											id='route-name'
+											placeholder='Например: Встречи по понедельникам'
+											value={routeName}
+											onChange={e => setRouteName(e.target.value)}
+											onKeyDown={e => {
+												if (e.key === 'Enter') saveCurrentRoute()
+												if (e.key === 'Escape') setShowSaveDialog(false)
+											}}
+										/>
+										<div className='flex gap-2'>
+											<Button onClick={saveCurrentRoute} className='flex-1'>
+												<Bookmark className='mr-2 h-4 w-4' />
+												Сохранить
+											</Button>
+											<Button
+												variant='outline'
+												onClick={() => {
+													setShowSaveDialog(false)
+													setRouteName('')
+												}}
+											>
+												Отмена
+											</Button>
+										</div>
+									</div>
+								)}
+							</div>
+						)}
+
+						{/* Saved Routes List */}
+						{savedRoutes.length > 0 && (
+							<div className='mb-6'>
+								<h4 className='mb-3 text-sm font-semibold text-foreground'>
+									Избранные маршруты ({savedRoutes.length})
+								</h4>
+								<div className='space-y-2'>
+									{savedRoutes.map(route => (
+										<div
+											key={route.id}
+											className='flex items-center justify-between rounded-lg border border-border bg-secondary/10 p-3 transition-colors hover:bg-secondary/20'
+										>
+											<button
+												onClick={() => loadSavedRoute(route)}
+												className='flex-1 text-left'
+											>
+												<div className='font-medium text-foreground'>
+													{route.name}
+												</div>
+												<div className='text-xs text-muted-foreground'>
+													{route.addresses.length} адресов •{' '}
+													{new Date(route.createdAt).toLocaleDateString(
+														'ru-RU'
+													)}
+												</div>
+											</button>
+											<Button
+												variant='ghost'
+												size='sm'
+												onClick={() => deleteSavedRoute(route.id)}
+												className='ml-2 h-8 w-8 p-0 text-destructive hover:bg-destructive/10 hover:text-destructive'
+											>
+												<Trash2 className='h-4 w-4' />
+											</Button>
+										</div>
+									))}
+								</div>
+							</div>
+						)}
+
+						<div className='mb-6'>
+							<AddressList
+								addresses={addresses}
+								onRemoveAddress={removeAddress}
+							/>
+						</div>
+
+						<Button
+							onClick={optimizeRoute}
+							disabled={addresses.length < 2 || isOptimizing}
+							className='w-full'
+							size='lg'
+						>
+							{isOptimizing ? (
+								<>
+									<Loader2 className='mr-2 h-4 w-4 animate-spin' />
+									Оптимизация...
+								</>
+							) : (
+								<>
+									<Navigation className='mr-2 h-4 w-4' />
+									Оптимизировать маршрут
+								</>
+							)}
+						</Button>
+					</Card>
+
+					{/* Map and Optimized Route Panel */}
+					<Card className='p-6 shadow-lg'>
+						<div className='mb-6'>
+							<h3 className='text-xl font-semibold text-foreground'>
+								Карта маршрута
+							</h3>
+							<p className='mt-1 text-sm text-muted-foreground'>
+								Визуализация оптимального маршрута
+							</p>
+						</div>
+
+						<div className='mb-6 aspect-square w-full overflow-hidden rounded-lg'>
+							<YandexMap
+								addresses={addresses}
+								optimizedRoute={optimizedRoute}
+								onAddressesGeocoded={handleAddressesGeocoded}
+							/>
+						</div>
+
+						<OptimizedRouteDisplay
+							route={optimizedRoute}
+							totalDistance={routeStats.totalDistance}
+							totalTime={routeStats.totalTime}
+							savings={routeStats.savings}
+						/>
+					</Card>
+				</div>
+			</section>
+		</div>
+	)
 }
