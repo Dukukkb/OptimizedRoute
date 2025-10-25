@@ -13,6 +13,7 @@ interface YandexMapProps {
   addresses: Address[]
   optimizedRoute: Address[]
   onAddressesGeocoded?: (addresses: Address[]) => void
+  clearMap?: boolean // New prop to force map clearing
 }
 
 declare global {
@@ -21,7 +22,7 @@ declare global {
   }
 }
 
-export function YandexMap({ addresses, optimizedRoute, onAddressesGeocoded }: YandexMapProps) {
+export function YandexMap({ addresses, optimizedRoute, onAddressesGeocoded, clearMap }: YandexMapProps) {
   const mapRef = useRef<HTMLDivElement>(null)
   const mapInstanceRef = useRef<any>(null)
   const [isLoading, setIsLoading] = useState(true)
@@ -88,18 +89,29 @@ export function YandexMap({ addresses, optimizedRoute, onAddressesGeocoded }: Ya
     }
   }
 
+  // Force clear map when clearMap prop changes
   useEffect(() => {
-    if (!mapInstanceRef.current || !window.ymaps || addresses.length === 0) return
+    if (clearMap && mapInstanceRef.current) {
+      mapInstanceRef.current.geoObjects.removeAll()
+      geocodedAddressesRef.current.clear()
+    }
+  }, [clearMap])
+
+  useEffect(() => {
+    if (!mapInstanceRef.current || !window.ymaps) return
 
     const geocodeAddresses = async () => {
       const map = mapInstanceRef.current
 
+      // Only clear if we need to update addresses
       const needsUpdate = addresses.some((a) => !geocodedAddressesRef.current.has(a.id))
 
       if (!needsUpdate) return
 
       map.geoObjects.removeAll()
       geocodedAddressesRef.current.clear()
+
+      if (addresses.length === 0) return
 
       const geocodedAddresses: Address[] = []
 

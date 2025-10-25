@@ -3,6 +3,7 @@
 import { AddressForm } from '@/components/address-form'
 import { AddressList } from '@/components/address-list'
 import { OptimizedRouteDisplay } from '@/components/optimized-route-display'
+import { RouteEditor } from '@/components/route-editor'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -19,6 +20,13 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+
+// Расширяем типы для window
+declare global {
+	interface Window {
+		originalOptimizedRoute?: Address[]
+	}
+}
 
 interface Address {
 	id: string
@@ -55,6 +63,7 @@ export function RouteOptimizer() {
 	const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([])
 	const [routeName, setRouteName] = useState('')
 	const [showSaveDialog, setShowSaveDialog] = useState(false)
+	const [clearMap, setClearMap] = useState(false)
 	const fileInputRef = useRef<HTMLInputElement>(null)
 
 	// Load saved routes from localStorage on mount
@@ -214,9 +223,15 @@ export function RouteOptimizer() {
 		}
 
 		setIsOptimizing(true)
+		
+		// Clear previous results and force map clearing
+		setOptimizedRoute([])
+		setRouteStats({})
+		setClearMap(true) // Trigger map clearing
 
 		try {
-			const response = await fetch('http://localhost:8000/optimize', {
+			// Используем только ML оптимизацию с учетом трафика
+			const response = await fetch('http://localhost:8000/optimize-with-traffic', {
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',
@@ -227,13 +242,15 @@ export function RouteOptimizer() {
 			})
 
 			if (!response.ok) {
-				throw new Error('Ошибка оптимизации маршрута')
+				const errorText = await response.text()
+				console.error('Backend error:', errorText)
+				throw new Error(`Ошибка оптимизации маршрута: ${response.status} - ${errorText}`)
 			}
 
-			const data: OptimizationResult = await response.json()
-
-			const optimized = data.optimized_addresses || []
-			const optimizedAddresses = optimized.map(
+			const data = await response.json()
+			
+			// Преобразуем адреса обратно в объекты с id
+			const optimizedAddresses = data.optimized_addresses.map(
 				(addr: string, index: number) => {
 					const found = addresses.find(a => a.address === addr)
 					return found || { id: `opt-${index}`, address: addr }
@@ -241,14 +258,20 @@ export function RouteOptimizer() {
 			)
 
 			setOptimizedRoute(optimizedAddresses)
+			// Сохраняем оригинальный оптимизированный маршрут для сброса
+			window.originalOptimizedRoute = [...optimizedAddresses]
 			setRouteStats({
 				totalDistance: data.total_distance,
 				totalTime: data.total_time,
 				savings: data.savings,
 			})
-			toast.success('Маршрут успешно оптимизирован!')
+			setClearMap(false) // Reset clear flag
+			
+			// Показываем результат
+			toast.success('🤖 ML оптимизация завершена! Маршрут построен с учетом трафика')
 		} catch (error) {
 			console.error('Error optimizing route:', error)
+			setClearMap(false) // Reset clear flag on error
 			toast.error(
 				'Не удалось оптимизировать маршрут. Проверьте подключение к серверу.'
 			)
@@ -334,6 +357,31 @@ export function RouteOptimizer() {
 		localStorage.setItem('savedRoutes', JSON.stringify(updatedRoutes))
 		toast.success(`Маршрут "${route.name}" удален из избранного`)
 	}
+
+	const handleRouteChange = (newRoute: Address[]) => {
+		setOptimizedRoute(newRoute)
+		setClearMap(true) // Clear map when route is manually changed
+		setTimeout(() => setClearMap(false), 100) // Reset flag after clearing
+		toast.success('Маршрут обновлен!')
+	}
+
+	const resetToOptimized = () => {
+		// Сохраняем оригинальный оптимизированный маршрут при первой оптимизации
+		if (!window.originalOptimizedRoute) {
+			window.originalOptimizedRoute = [...optimizedRoute]
+		}
+		
+		// Восстанавливаем оригинальный маршрут
+		if (window.originalOptimizedRoute && window.originalOptimizedRoute.length > 0) {
+			setOptimizedRoute([...window.originalOptimizedRoute])
+			setClearMap(true) // Очищаем карту
+			setTimeout(() => setClearMap(false), 100)
+			toast.info('Маршрут сброшен к оптимизированному варианту')
+		} else {
+			toast.error('Нет сохраненного оптимизированного маршрута')
+		}
+	}
+
 
 	return (
 		<div className='min-h-screen bg-gradient-to-br from-background via-secondary/20 to-background'>
@@ -547,8 +595,19 @@ export function RouteOptimizer() {
 								addresses={addresses}
 								optimizedRoute={optimizedRoute}
 								onAddressesGeocoded={handleAddressesGeocoded}
+								clearMap={clearMap}
 							/>
 						</div>
+
+						{optimizedRoute.length > 0 && (
+							<div className="mb-6">
+								<RouteEditor
+									route={optimizedRoute}
+									onRouteChange={handleRouteChange}
+									onReset={resetToOptimized}
+								/>
+							</div>
+						)}
 
 						<OptimizedRouteDisplay
 							route={optimizedRoute}
@@ -559,6 +618,7 @@ export function RouteOptimizer() {
 					</Card>
 				</div>
 			</section>
+
 		</div>
 	)
 }

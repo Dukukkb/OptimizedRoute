@@ -5,6 +5,22 @@ from typing import List, Optional
 import requests
 import itertools
 from math import radians, cos, sin, asin, sqrt
+from datetime import datetime
+
+# Импорт ML модуля
+from traffic_predictor import traffic_predictor
+
+# Загружаем обученную модель при запуске
+print("🤖 Загрузка ML модели...")
+try:
+    traffic_predictor.load_model()
+    if traffic_predictor.is_trained:
+        print("✅ ML модель загружена успешно!")
+    else:
+        print("⚠️ ML модель не обучена, будет использоваться базовая логика")
+except Exception as e:
+    print(f"❌ Ошибка загрузки ML модели: {e}")
+    print("💡 Запустите: python train_model.py")
 
 app = FastAPI(title="Route Optimizer API")
 
@@ -22,13 +38,15 @@ YANDEX_GEOCODER_API_KEY = "73db7a2c-01f6-4977-9fad-b47694d9609b"
 YANDEX_GEOCODER_URL = "https://geocode-maps.yandex.ru/1.x/"
 
 class OptimizeRequest(BaseModel):
-    addresses: List[str]
+    addresses: Optional[List[str]] = None
+    addresses_with_time: Optional[List[dict]] = None
 
 class OptimizeResponse(BaseModel):
     optimized_addresses: List[str]
     total_distance: Optional[float] = None
     total_time: Optional[float] = None
     savings: Optional[dict] = None
+    traffic_info: Optional[List[dict]] = None  # New field for traffic information
 
 def haversine_distance(coord1: tuple, coord2: tuple) -> float:
     """
@@ -92,6 +110,32 @@ def calculate_route_distance(coordinates: List[tuple]) -> float:
         total_distance += haversine_distance(coordinates[i], coordinates[i + 1])
     return total_distance
 
+def get_traffic_aware_distance(coord1: tuple, coord2: tuple, current_time: datetime) -> float:
+    """
+    Расчет расстояния с учетом предсказания трафика
+    """
+    # Базовое расстояние
+    base_distance = haversine_distance(coord1, coord2)
+    
+    # Предсказание трафика для начальной точки
+    traffic_level = traffic_predictor.predict_traffic_level(coord1, current_time)
+    
+    # Корректировка с учетом трафика
+    # traffic_level: 0 = свободно, 1 = пробки
+    traffic_factor = 1.0 + traffic_level * 0.8  # +80% при пробках
+    
+    return base_distance * traffic_factor
+
+def calculate_traffic_aware_route_distance(coordinates: List[tuple], current_time: datetime) -> float:
+    """
+    Расчет общего расстояния маршрута с учетом трафика
+    """
+    total_distance = 0
+    for i in range(len(coordinates) - 1):
+        distance = get_traffic_aware_distance(coordinates[i], coordinates[i + 1], current_time)
+        total_distance += distance
+    return total_distance
+
 def optimize_route_greedy(addresses: List[str], coordinates: List[tuple]) -> tuple:
     """
     Optimize route using nearest neighbor (greedy) algorithm
@@ -150,9 +194,176 @@ def optimize_route_brute_force(addresses: List[str], coordinates: List[tuple]) -
     
     return best_route, optimized_coordinates, best_distance
 
+def optimize_route_greedy_with_traffic(addresses: List[str], coordinates: List[tuple], current_time: datetime) -> tuple:
+    """
+    Жадный алгоритм с учетом трафика
+    """
+    if len(addresses) <= 2:
+        distance = calculate_traffic_aware_route_distance(coordinates, current_time) if len(coordinates) == 2 else 0
+        return addresses, coordinates, distance
+    
+    # Начинаем с первого адреса
+    unvisited = list(range(1, len(addresses)))
+    route = [0]
+    current = 0
+    
+    while unvisited:
+        # Находим ближайший адрес с учетом трафика
+        nearest = min(unvisited, key=lambda x: get_traffic_aware_distance(
+            coordinates[current], coordinates[x], current_time
+        ))
+        route.append(nearest)
+        unvisited.remove(nearest)
+        current = nearest
+    
+    optimized_addresses = [addresses[i] for i in route]
+    optimized_coordinates = [coordinates[i] for i in route]
+    total_distance = calculate_traffic_aware_route_distance(optimized_coordinates, current_time)
+    
+    return optimized_addresses, optimized_coordinates, total_distance
+
+def optimize_route_brute_force_with_traffic(addresses: List[str], coordinates: List[tuple], current_time: datetime) -> tuple:
+    """
+    Полный перебор с учетом трафика
+    """
+    if len(addresses) <= 2:
+        distance = calculate_traffic_aware_route_distance(coordinates, current_time) if len(coordinates) == 2 else 0
+        return addresses, coordinates, distance
+    
+    # Фиксируем первый адрес, перебираем остальные
+    first_address = addresses[0]
+    first_coord = coordinates[0]
+    rest_addresses = addresses[1:]
+    rest_coords = coordinates[1:]
+    
+    best_distance = float('inf')
+    best_route = None
+    
+    # Перебираем все перестановки
+    for perm in itertools.permutations(range(len(rest_addresses))):
+        route_coords = [first_coord] + [rest_coords[i] for i in perm]
+        distance = calculate_traffic_aware_route_distance(route_coords, current_time)
+        
+        if distance < best_distance:
+            best_distance = distance
+            best_route = [first_address] + [rest_addresses[i] for i in perm]
+    
+    optimized_coordinates = [first_coord] + [rest_coords[i] for i in perm]
+    
+    return best_route, optimized_coordinates, best_distance
+
+def calculate_traffic_aware_time(coordinates: List[tuple], current_time: datetime) -> float:
+    """
+    Расчет времени в пути с учетом трафика
+    """
+    total_time = 0
+    for i in range(len(coordinates) - 1):
+        distance = haversine_distance(coordinates[i], coordinates[i + 1])
+        traffic_level = traffic_predictor.predict_traffic_level(coordinates[i], current_time)
+        
+        # Корректировка скорости с учетом трафика
+        base_speed = 40  # км/ч
+        traffic_speed = base_speed * (1 - traffic_level * 0.6)  # -60% при пробках
+        
+        segment_time = (distance / 1000) / traffic_speed * 3600  # в секундах
+        total_time += segment_time
+    
+    return total_time
+
+def get_traffic_info_for_route(coordinates: List[tuple], current_time: datetime) -> List[dict]:
+    """
+    Получение информации о трафике для маршрута
+    """
+    traffic_info = []
+    for i, coord in enumerate(coordinates):
+        traffic_level = traffic_predictor.predict_traffic_level(coord, current_time)
+        predicted_speed = 40 * (1 - traffic_level * 0.6)  # км/ч
+        
+        traffic_info.append({
+            "step": i + 1,
+            "coordinates": coord,
+            "traffic_level": round(traffic_level, 2),
+            "predicted_speed": round(predicted_speed, 1),
+            "traffic_status": "Пробки" if traffic_level > 0.7 else "Свободно" if traffic_level < 0.3 else "Нормально"
+        })
+    
+    return traffic_info
+
 @app.get("/")
 async def root():
     return {"message": "Route Optimizer API", "status": "running"}
+
+@app.post("/optimize-with-traffic", response_model=OptimizeResponse)
+async def optimize_route_with_traffic(request: OptimizeRequest):
+    """
+    Оптимизация маршрута с учетом предсказания трафика (ML)
+    """
+    if len(request.addresses) < 2:
+        raise HTTPException(status_code=400, detail="At least 2 addresses are required")
+    
+    # Геокодирование
+    print(f"Geocoding {len(request.addresses)} addresses...")
+    coordinates = []
+    valid_addresses = []
+    
+    for address in request.addresses:
+        coord = geocode_address(address)
+        if coord:
+            coordinates.append(coord)
+            valid_addresses.append(address)
+        else:
+            print(f"Warning: Could not geocode address: {address}")
+    
+    if len(valid_addresses) < 2:
+        raise HTTPException(status_code=400, detail="Could not geocode enough addresses")
+    
+    # Текущее время для предсказания трафика
+    current_time = datetime.now()
+    
+    # Если модель не обучена, обучаем её
+    if not traffic_predictor.is_trained:
+        print("🤖 Обучение ML модели для предсказания трафика...")
+        training_data = traffic_predictor.generate_synthetic_training_data(coordinates)
+        traffic_predictor.train_model(training_data)
+    
+    # Оптимизация с учетом трафика
+    print("🚦 Оптимизация с учетом трафика...")
+    if len(valid_addresses) <= 8:
+        print("Using brute force optimization with traffic...")
+        optimized_addresses, optimized_coords, optimized_distance = optimize_route_brute_force_with_traffic(
+            valid_addresses, coordinates, current_time
+        )
+    else:
+        print("Using greedy optimization with traffic...")
+        optimized_addresses, optimized_coords, optimized_distance = optimize_route_greedy_with_traffic(
+            valid_addresses, coordinates, current_time
+        )
+    
+    # Расчет времени с учетом трафика
+    total_time = calculate_traffic_aware_time(optimized_coords, current_time)
+    
+    # Информация о трафике
+    traffic_info = get_traffic_info_for_route(optimized_coords, current_time)
+    
+    # Расчет экономии
+    original_distance = calculate_route_distance(coordinates)
+    distance_saved = original_distance - optimized_distance
+    time_saved = (distance_saved / 1000) * (60 / 40) * 60  # в секундах
+    
+    print(f"Original distance: {original_distance:.2f}m")
+    print(f"Traffic-aware distance: {optimized_distance:.2f}m")
+    print(f"Distance saved: {distance_saved:.2f}m ({(distance_saved/original_distance)*100:.1f}%)")
+    
+    return OptimizeResponse(
+        optimized_addresses=optimized_addresses,
+        total_distance=optimized_distance,
+        total_time=total_time,
+        savings={
+            "distance": distance_saved,
+            "time": time_saved
+        },
+        traffic_info=traffic_info
+    )
 
 @app.post("/optimize", response_model=OptimizeResponse)
 async def optimize_route(request: OptimizeRequest):
@@ -215,6 +426,106 @@ async def optimize_route(request: OptimizeRequest):
             "time": time_saved
         }
     )
+
+@app.post("/compare-optimization")
+async def compare_optimization(request: OptimizeRequest):
+    """
+    Сравнение обычной оптимизации и ML оптимизации
+    """
+    try:
+        # Определяем адреса для обработки
+        if request.addresses:
+            addresses = request.addresses
+        else:
+            raise HTTPException(status_code=400, detail="Необходимо указать адреса")
+        
+        if len(addresses) < 2:
+            raise HTTPException(status_code=400, detail="Необходимо минимум 2 адреса")
+        
+        # Геокодирование
+        coordinates = []
+        for address in addresses:
+            try:
+                coord = geocode_address(address)
+                coordinates.append(coord)
+            except Exception as e:
+                raise HTTPException(status_code=400, detail=f"Ошибка геокодирования адреса '{address}': {str(e)}")
+        
+        # Текущее время для предсказания трафика
+        current_time = datetime.now()
+        
+        # 1. Обычная оптимизация (без ML)
+        if len(coordinates) <= 8:
+            optimized_addresses_normal, optimized_coords_normal, total_distance_normal = optimize_route_brute_force(addresses, coordinates)
+        else:
+            optimized_addresses_normal, optimized_coords_normal, total_distance_normal = optimize_route_greedy(addresses, coordinates)
+        
+        # Расчет времени для обычной оптимизации
+        total_time_normal = (total_distance_normal / 1000) * (60 / 40) * 60  # в секундах
+        
+        # 2. ML оптимизация (с учетом трафика)
+        if traffic_predictor.is_trained:
+            try:
+                if len(coordinates) <= 8:
+                    optimized_addresses_ml, optimized_coords_ml, total_distance_ml = optimize_route_brute_force_with_traffic(addresses, coordinates, current_time)
+                else:
+                    optimized_addresses_ml, optimized_coords_ml, total_distance_ml = optimize_route_greedy_with_traffic(addresses, coordinates, current_time)
+                
+                # Расчет времени с учетом трафика
+                total_time_ml = calculate_traffic_aware_time(optimized_coords_ml, current_time)
+                
+                # Получаем информацию о трафике для ML маршрута
+                traffic_info_ml = get_traffic_info_for_route(optimized_coords_ml, current_time)
+            except Exception as e:
+                print(f"Ошибка ML оптимизации: {e}")
+                # Если ML оптимизация не работает, используем обычную
+                optimized_addresses_ml = optimized_addresses_normal
+                optimized_coords_ml = optimized_coords_normal
+                total_distance_ml = total_distance_normal
+                total_time_ml = total_time_normal
+                traffic_info_ml = []
+        else:
+            # Если ML модель не обучена, используем обычную оптимизацию
+            optimized_addresses_ml = optimized_addresses_normal
+            optimized_coords_ml = optimized_coords_normal
+            total_distance_ml = total_distance_normal
+            total_time_ml = total_time_normal
+            traffic_info_ml = []
+        
+        # Адреса уже получены из функций оптимизации
+        
+        # Рассчитываем улучшения
+        distance_improvement = total_distance_normal - total_distance_ml
+        time_improvement = total_time_normal - total_time_ml
+        
+        return {
+            "normal_optimization": {
+                "route": optimized_addresses_normal,
+                "total_distance": total_distance_normal,
+                "total_time": total_time_normal,
+                "description": "Обычная оптимизация (без учета трафика)"
+            },
+            "ml_optimization": {
+                "route": optimized_addresses_ml,
+                "total_distance": total_distance_ml,
+                "total_time": total_time_ml,
+                "traffic_info": traffic_info_ml,
+                "description": "ML оптимизация (с учетом трафика)"
+            },
+            "improvements": {
+                "distance_saved": distance_improvement,
+                "time_saved": time_improvement,
+                "distance_improvement_percent": (distance_improvement / total_distance_normal * 100) if total_distance_normal > 0 else 0,
+                "time_improvement_percent": (time_improvement / total_time_normal * 100) if total_time_normal > 0 else 0
+            },
+            "ml_model_status": "trained" if traffic_predictor.is_trained else "not_trained"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Ошибка сравнения оптимизации: {str(e)}")
+
 
 if __name__ == "__main__":
     import uvicorn
