@@ -1,0 +1,52 @@
+version: '3.8'
+
+# Development configuration with hot reload
+services:
+  # Backend Service (Development mode with hot reload)
+  backend:
+    build:
+      context: ./scripts/backend
+      dockerfile: Dockerfile
+    container_name: route-optimizer-backend-dev
+    ports:
+      - "8000:8000"
+    volumes:
+      # Mount source code for hot reload
+      - ./scripts/backend:/app
+      # Persist ML models
+      - ./scripts/backend/models:/app/models
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    restart: unless-stopped
+    networks:
+      - app-network
+
+  # Frontend Service (Development mode)
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: route-optimizer-frontend-dev
+    ports:
+      - "3000:3000"
+    volumes:
+      # Mount source code for hot reload
+      - .:/app
+      - /app/node_modules
+      - /app/.next
+    environment:
+      - NODE_ENV=development
+      - NEXT_PUBLIC_YANDEX_MAPS_API_KEY=73db7a2c-01f6-4977-9fad-b47694d9609b
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge
+

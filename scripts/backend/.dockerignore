@@ -1,0 +1,38 @@
+# Python
+__pycache__
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.pyc
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+
+# OS
+.DS_Store
+
+# Logs
+*.log
+backend.log
+
+# Testing
+.pytest_cache
+.coverage
+
+# Git
+.git
+.gitignore
+
+# Don't ignore models - we need them!
+# models/
+

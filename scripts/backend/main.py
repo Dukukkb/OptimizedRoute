@@ -891,6 +891,17 @@ async def optimize_route_with_meetings_endpoint(request: OptimizeRequest):
         raise HTTPException(status_code=500, detail=f"Ошибка оптимизации маршрута: {str(e)}")
 
 
+@app.get("/health")
+async def health_check():
+    """
+    Health check endpoint for Docker and monitoring
+    """
+    return {
+        "status": "healthy",
+        "ml_model_loaded": traffic_predictor.is_trained,
+        "service": "route-optimizer-backend"
+    }
+
 @app.post("/optimize-with-excel-data")
 async def optimize_route_with_excel_data(request: OptimizeRequest):
     """

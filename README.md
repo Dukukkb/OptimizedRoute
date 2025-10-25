@@ -21,8 +21,53 @@
 
 ## 🚀 Быстрый старт
 
-### Предварительные требования
+### 🐳 Способ 1: Docker Compose (Рекомендуется!)
 
+**Преимущества:**
+- ✅ Одна команда для запуска всего проекта
+- ✅ Не нужно устанавливать Node.js, Python, зависимости
+- ✅ Работает одинаково на всех ОС (Mac, Windows, Linux)
+- ✅ Изолированная среда, не засоряет систему
+
+**Предварительные требования:**
+- **Docker** 20+ ([установить здесь](https://docs.docker.com/get-docker/))
+- **Docker Compose** v2+ (обычно идёт с Docker Desktop)
+
+**Запуск:**
+
+```bash
+# Клонируйте репозиторий
+git clone <repository-url>
+cd our-opt
+
+# Запустите всё приложение одной командой
+docker-compose up
+
+# Или в фоновом режиме:
+docker-compose up -d
+
+# Остановка:
+docker-compose down
+```
+
+**Готово!** 🎉
+- Frontend: http://localhost:3000
+- Backend API: http://localhost:8000
+
+**Режим разработки (с hot reload):**
+
+```bash
+# Запуск в режиме разработки
+docker-compose -f docker-compose.dev.yml up
+
+# При изменении кода - автоматический перезапуск!
+```
+
+---
+
+### 📦 Способ 2: Локальная установка
+
+**Предварительные требования:**
 - **Node.js** 18+ и **pnpm** (рекомендуется)
 - **Python** 3.8+
 - **API ключ Яндекс.Карт** ([получить здесь](https://developer.tech.yandex.ru/))
@@ -191,6 +236,33 @@ our-opt/
 
 ## 🛠️ Скрипты разработки
 
+### С Docker:
+
+```bash
+# Запуск всего проекта (production)
+docker-compose up
+
+# Запуск в фоновом режиме
+docker-compose up -d
+
+# Запуск в режиме разработки (hot reload)
+docker-compose -f docker-compose.dev.yml up
+
+# Остановка контейнеров
+docker-compose down
+
+# Просмотр логов
+docker-compose logs -f
+
+# Перестроить контейнеры (после изменения Dockerfile)
+docker-compose up --build
+
+# Очистка всех контейнеров и volumes
+docker-compose down -v
+```
+
+### Без Docker:
+
 ```bash
 # Запуск dev сервера
 pnpm dev
@@ -224,7 +296,31 @@ pnpm lint
 
 ## 🚀 Deployment
 
-### Vercel (Frontend)
+### 🐳 Docker (Рекомендуется для Production)
+
+**На любом сервере с Docker:**
+
+```bash
+# 1. Склонируйте репозиторий на сервер
+git clone <repository-url>
+cd our-opt
+
+# 2. Запустите в production режиме
+docker-compose up -d
+
+# 3. Готово! Приложение работает
+```
+
+**Для обновления:**
+
+```bash
+git pull
+docker-compose up -d --build
+```
+
+### Vercel (Frontend) + Railway (Backend)
+
+**Vercel (Frontend):**
 
 ```bash
 # Подключите ваш проект к Vercel
@@ -233,12 +329,27 @@ vercel
 # Добавьте переменные окружения в настройках Vercel
 ```
 
-### Railway/Render (Backend)
+**Railway/Render (Backend):**
 
 1. Создайте новый сервис Python
 2. Укажите `scripts/backend/main.py` как entry point
 3. Добавьте переменную окружения с API ключом
 4. Обновите URL backend в frontend
+
+### Docker Hub (для команды)
+
+```bash
+# Публикация образов
+docker-compose build
+docker tag our-opt-backend:latest yourname/route-optimizer-backend:latest
+docker tag our-opt-frontend:latest yourname/route-optimizer-frontend:latest
+docker push yourname/route-optimizer-backend:latest
+docker push yourname/route-optimizer-frontend:latest
+
+# Использование в команде
+docker-compose pull
+docker-compose up -d
+```
 
 ## 🤝 Вклад в проект
 
