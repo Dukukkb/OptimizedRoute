@@ -33,6 +33,7 @@ export function YandexMap({
 	const [isLoading, setIsLoading] = useState(true)
 	const [error, setError] = useState<string | null>(null)
 	const geocodedAddressesRef = useRef<Set<string>>(new Set())
+	const isDrawingRouteRef = useRef<boolean>(false) // Флаг для предотвращения одновременного рисования
 
 	useEffect(() => {
 		const apiKey =
@@ -194,12 +195,24 @@ export function YandexMap({
 		}
 
 		const drawRoute = async () => {
+			// Предотвращаем одновременное рисование
+			if (isDrawingRouteRef.current) {
+				console.log('YandexMap - Already drawing route, skipping...')
+				return
+			}
+
+			isDrawingRouteRef.current = true
+			console.log('YandexMap - Starting new route drawing process')
+
 			const map = mapInstanceRef.current
 
 			try {
 				// Полностью очищаем карту от всех объектов (и маршрутов, и меток)
 				map.geoObjects.removeAll()
 				console.log('YandexMap - Map cleared completely')
+
+				// Даем небольшую задержку для завершения очистки
+				await new Promise(resolve => setTimeout(resolve, 50))
 			} catch (err) {
 				console.error('[v0] Error clearing map:', err)
 			}
@@ -340,6 +353,10 @@ export function YandexMap({
 				}
 			} catch (err) {
 				console.error('[v0] Error drawing route:', err)
+			} finally {
+				// Сбрасываем флаг после завершения рисования
+				isDrawingRouteRef.current = false
+				console.log('YandexMap - Route drawing process completed')
 			}
 		}
 
