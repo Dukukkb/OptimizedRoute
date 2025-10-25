@@ -1,340 +1,375 @@
-"use client"
+'use client'
 
-import { useEffect, useRef, useState } from "react"
-import { Loader2 } from "lucide-react"
+import { Loader2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 
 interface Address {
-  id: string
-  address: string
-  coordinates?: [number, number]
+	id: string
+	address: string
+	coordinates?: [number, number]
 }
 
 interface YandexMapProps {
-  addresses: Address[]
-  optimizedRoute: Address[]
-  onAddressesGeocoded?: (addresses: Address[]) => void
-  clearMap?: boolean // New prop to force map clearing
+	addresses: Address[]
+	optimizedRoute: Address[]
+	onAddressesGeocoded?: (addresses: Address[]) => void
+	clearMap?: boolean // New prop to force map clearing
 }
 
 declare global {
-  interface Window {
-    ymaps: any
-  }
+	interface Window {
+		ymaps: any
+	}
 }
 
-export function YandexMap({ addresses, optimizedRoute, onAddressesGeocoded, clearMap }: YandexMapProps) {
-  const mapRef = useRef<HTMLDivElement>(null)
-  const mapInstanceRef = useRef<any>(null)
-  const [isLoading, setIsLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const geocodedAddressesRef = useRef<Set<string>>(new Set())
+export function YandexMap({
+	addresses,
+	optimizedRoute,
+	onAddressesGeocoded,
+	clearMap,
+}: YandexMapProps) {
+	const mapRef = useRef<HTMLDivElement>(null)
+	const mapInstanceRef = useRef<any>(null)
+	const [isLoading, setIsLoading] = useState(true)
+	const [error, setError] = useState<string | null>(null)
+	const geocodedAddressesRef = useRef<Set<string>>(new Set())
 
-  useEffect(() => {
-    const apiKey = process.env.NEXT_PUBLIC_YANDEX_MAPS_API_KEY || "73db7a2c-01f6-4977-9fad-b47694d9609b"
+	useEffect(() => {
+		const apiKey =
+			process.env.NEXT_PUBLIC_YANDEX_MAPS_API_KEY ||
+			'73db7a2c-01f6-4977-9fad-b47694d9609b'
 
-    if (!apiKey) {
-      setError("API ключ Яндекс.Карт не найден")
-      setIsLoading(false)
-      return
-    }
+		if (!apiKey) {
+			setError('API ключ Яндекс.Карт не найден')
+			setIsLoading(false)
+			return
+		}
 
-    if (!window.ymaps) {
-      const script = document.createElement("script")
-      script.src = `https://api-maps.yandex.ru/2.1/?apikey=${apiKey}&lang=ru_RU`
-      script.async = true
-      script.onload = () => {
-        window.ymaps.ready(() => {
-          initMap()
-        })
-      }
-      script.onerror = () => {
-        setError("Не удалось загрузить Яндекс.Карты")
-        setIsLoading(false)
-      }
-      document.head.appendChild(script)
-    } else {
-      window.ymaps.ready(() => {
-        initMap()
-      })
-    }
+		if (!window.ymaps) {
+			const script = document.createElement('script')
+			script.src = `https://api-maps.yandex.ru/2.1/?apikey=${apiKey}&lang=ru_RU`
+			script.async = true
+			script.onload = () => {
+				window.ymaps.ready(() => {
+					initMap()
+				})
+			}
+			script.onerror = () => {
+				setError('Не удалось загрузить Яндекс.Карты')
+				setIsLoading(false)
+			}
+			document.head.appendChild(script)
+		} else {
+			window.ymaps.ready(() => {
+				initMap()
+			})
+		}
 
-    return () => {
-      if (mapInstanceRef.current) {
-        try {
-          mapInstanceRef.current.destroy()
-          mapInstanceRef.current = null
-        } catch (err) {
-          console.error("[v0] Error destroying map:", err)
-        }
-      }
-    }
-  }, [])
+		return () => {
+			if (mapInstanceRef.current) {
+				try {
+					mapInstanceRef.current.destroy()
+					mapInstanceRef.current = null
+				} catch (err) {
+					console.error('[v0] Error destroying map:', err)
+				}
+			}
+		}
+	}, [])
 
-  const initMap = () => {
-    if (!mapRef.current) return
+	const initMap = () => {
+		if (!mapRef.current) return
 
-    try {
-      const map = new window.ymaps.Map(mapRef.current, {
-        center: [47.2357, 39.7015],
-        zoom: 11,
-        controls: ["zoomControl", "fullscreenControl"],
-      })
+		try {
+			const map = new window.ymaps.Map(mapRef.current, {
+				center: [47.2357, 39.7015],
+				zoom: 11,
+				controls: ['zoomControl', 'fullscreenControl'],
+			})
 
-      mapInstanceRef.current = map
-      setIsLoading(false)
-    } catch (err) {
-      console.error("[v0] Error initializing map:", err)
-      setError("Ошибка инициализации карты")
-      setIsLoading(false)
-    }
-  }
+			mapInstanceRef.current = map
+			setIsLoading(false)
+		} catch (err) {
+			console.error('[v0] Error initializing map:', err)
+			setError('Ошибка инициализации карты')
+			setIsLoading(false)
+		}
+	}
 
-  // Force clear map when clearMap prop changes
-  useEffect(() => {
-    if (clearMap && mapInstanceRef.current) {
-      mapInstanceRef.current.geoObjects.removeAll()
-      geocodedAddressesRef.current.clear()
-    }
-  }, [clearMap])
+	// Force clear map when clearMap prop changes
+	useEffect(() => {
+		if (clearMap && mapInstanceRef.current) {
+			mapInstanceRef.current.geoObjects.removeAll()
+			geocodedAddressesRef.current.clear()
+		}
+	}, [clearMap])
 
-  useEffect(() => {
-    if (!mapInstanceRef.current || !window.ymaps) return
+	useEffect(() => {
+		if (!mapInstanceRef.current || !window.ymaps) return
 
-    const geocodeAddresses = async () => {
-      const map = mapInstanceRef.current
+		// Если есть оптимизированный маршрут, не показываем обычные адреса
+		if (optimizedRoute.length >= 2) {
+			console.log(
+				'YandexMap - Skipping regular addresses because optimized route exists'
+			)
+			return
+		}
 
-      // Only clear if we need to update addresses
-      const needsUpdate = addresses.some((a) => !geocodedAddressesRef.current.has(a.id))
+		const geocodeAddresses = async () => {
+			const map = mapInstanceRef.current
 
-      if (!needsUpdate) return
+			// Only clear if we need to update addresses
+			const needsUpdate = addresses.some(
+				a => !geocodedAddressesRef.current.has(a.id)
+			)
 
-      map.geoObjects.removeAll()
-      geocodedAddressesRef.current.clear()
+			if (!needsUpdate) return
 
-      if (addresses.length === 0) return
+			map.geoObjects.removeAll()
+			geocodedAddressesRef.current.clear()
 
-      const geocodedAddresses: Address[] = []
+			if (addresses.length === 0) return
 
-      for (let i = 0; i < addresses.length; i++) {
-        const addr = addresses[i]
-        try {
-          const result = await window.ymaps.geocode(addr.address)
-          const firstGeoObject = result.geoObjects.get(0)
+			const geocodedAddresses: Address[] = []
 
-          if (firstGeoObject) {
-            const coords = firstGeoObject.geometry.getCoordinates()
-            geocodedAddresses.push({ ...addr, coordinates: coords as [number, number] })
-            geocodedAddressesRef.current.add(addr.id)
+			for (let i = 0; i < addresses.length; i++) {
+				const addr = addresses[i]
+				try {
+					const result = await window.ymaps.geocode(addr.address)
+					const firstGeoObject = result.geoObjects.get(0)
 
-            const placemark = new window.ymaps.Placemark(
-              coords,
-              {
-                balloonContent: `<strong>${i + 1}. ${addr.address}</strong>`,
-                iconContent: String(i + 1),
-              },
-              {
-                preset: "islands#blueStretchyIcon",
-              },
-            )
-            map.geoObjects.add(placemark)
-          }
-        } catch (err) {
-          console.error(`[v0] Error geocoding address: ${addr.address}`, err)
-        }
-      }
+					if (firstGeoObject) {
+						const coords = firstGeoObject.geometry.getCoordinates()
+						geocodedAddresses.push({
+							...addr,
+							coordinates: coords as [number, number],
+						})
+						geocodedAddressesRef.current.add(addr.id)
 
-      if (onAddressesGeocoded && geocodedAddresses.length > 0) {
-        onAddressesGeocoded(geocodedAddresses)
-      }
+						const placemark = new window.ymaps.Placemark(
+							coords,
+							{
+								balloonContent: `<strong>${i + 1}. ${addr.address}</strong>`,
+								iconContent: String(i + 1),
+							},
+							{
+								preset: 'islands#blueStretchyIcon',
+							}
+						)
+						map.geoObjects.add(placemark)
+					}
+				} catch (err) {
+					console.error(`[v0] Error geocoding address: ${addr.address}`, err)
+				}
+			}
 
-      if (geocodedAddresses.length > 0) {
-        try {
-          const firstCoord = geocodedAddresses[0].coordinates!
-          map.setCenter(firstCoord, 12, {
-            duration: 300,
-          })
-        } catch (err) {
-          console.error("[v0] Error centering map:", err)
-        }
-      }
-    }
+			if (onAddressesGeocoded && geocodedAddresses.length > 0) {
+				onAddressesGeocoded(geocodedAddresses)
+			}
 
-    geocodeAddresses()
-  }, [addresses, onAddressesGeocoded])
+			if (geocodedAddresses.length > 0) {
+				try {
+					const firstCoord = geocodedAddresses[0].coordinates!
+					map.setCenter(firstCoord, 12, {
+						duration: 300,
+					})
+				} catch (err) {
+					console.error('[v0] Error centering map:', err)
+				}
+			}
+		}
 
-  // Draw optimized route
-  useEffect(() => {
-    if (!mapInstanceRef.current || !window.ymaps || optimizedRoute.length < 2) {
-      console.log('YandexMap - Skipping route draw:', { 
-        hasMap: !!mapInstanceRef.current, 
-        hasYmaps: !!window.ymaps, 
-        routeLength: optimizedRoute.length 
-      })
-      return
-    }
+		geocodeAddresses()
+	}, [addresses, onAddressesGeocoded, optimizedRoute.length])
 
-    const drawRoute = async () => {
-      const map = mapInstanceRef.current
+	// Draw optimized route
+	useEffect(() => {
+		if (!mapInstanceRef.current || !window.ymaps || optimizedRoute.length < 2) {
+			console.log('YandexMap - Skipping route draw:', {
+				hasMap: !!mapInstanceRef.current,
+				hasYmaps: !!window.ymaps,
+				routeLength: optimizedRoute.length,
+			})
+			return
+		}
 
-      try {
-        // Полностью очищаем карту от всех объектов (и маршрутов, и меток)
-        map.geoObjects.removeAll()
-        console.log('YandexMap - Map cleared completely')
-      } catch (err) {
-        console.error("[v0] Error clearing map:", err)
-      }
+		const drawRoute = async () => {
+			const map = mapInstanceRef.current
 
-      console.log('YandexMap - Starting route drawing for:', optimizedRoute)
-      
-      // Геокодируем все адреса из optimizedRoute
-      const geocodePromises = optimizedRoute.map(async (addr, index) => {
-        if (addr.coordinates) {
-          console.log(`YandexMap - Using existing coordinates for ${addr.address}:`, addr.coordinates)
-          return { coords: addr.coordinates, index, address: addr.address }
-        }
-        
-        try {
-          console.log(`YandexMap - Geocoding ${addr.address}...`)
-          const result = await window.ymaps.geocode(addr.address)
-          const firstGeoObject = result.geoObjects.get(0)
-          if (firstGeoObject) {
-            const coords = firstGeoObject.geometry.getCoordinates()
-            console.log(`YandexMap - Geocoded ${addr.address}:`, coords)
-            return { coords, index, address: addr.address }
-          }
-        } catch (err) {
-          console.error(`Error geocoding ${addr.address}:`, err)
-        }
-        return null
-      })
-      
-      const geocodedResults = await Promise.all(geocodePromises)
-      const validResults = geocodedResults.filter(result => result !== null)
-      
-      console.log('YandexMap - Geocoded results:', validResults)
-      
-      if (validResults.length < 2) {
-        console.log('YandexMap - Not enough valid coordinates after geocoding:', validResults.length)
-        return
-      }
-      
-      // Сортируем по индексу, чтобы сохранить порядок маршрута
-      validResults.sort((a, b) => a!.index - b!.index)
-      const routeCoords = validResults.map(result => result!.coords)
-      
-      // Добавляем метки для каждой точки маршрута
-      validResults.forEach((result, idx) => {
-        if (result) {
-          const placemark = new window.ymaps.Placemark(
-            result.coords,
-            {
-              balloonContent: `<strong>${idx + 1}. ${result.address}</strong>`,
-              iconContent: String(idx + 1),
-            },
-            {
-              preset: "islands#blueStretchyIcon",
-            },
-          )
-          map.geoObjects.add(placemark)
-        }
-      })
-      
-      console.log('YandexMap - Final route coordinates:', routeCoords)
-      
-      // Отладочная информация о координатах
-      routeCoords.forEach((coord, index) => {
-        console.log(`YandexMap - Point ${index + 1}: [${coord[0]}, ${coord[1]}]`)
-      })
+			try {
+				// Полностью очищаем карту от всех объектов (и маршрутов, и меток)
+				map.geoObjects.removeAll()
+				console.log('YandexMap - Map cleared completely')
+			} catch (err) {
+				console.error('[v0] Error clearing map:', err)
+			}
 
-      try {
-        console.log('YandexMap - Drawing route with coordinates:', routeCoords)
-        const multiRoute = new window.ymaps.multiRouter.MultiRoute(
-          {
-            referencePoints: routeCoords,
-            params: {
-              routingMode: "auto",
-            },
-          },
-          {
-            routeActiveStrokeWidth: 6,
-            routeActiveStrokeColor: "#3b82f6",
-          },
-        )
+			console.log('YandexMap - Starting route drawing for:', optimizedRoute)
 
-        map.geoObjects.add(multiRoute)
-        console.log('YandexMap - Route added to map successfully')
-        
-        // Центрируем карту на маршруте
-        if (routeCoords.length > 0) {
-          console.log('YandexMap - Centering map on route...')
-          try {
-            const bounds = multiRoute.getBounds()
-            if (bounds) {
-              console.log('YandexMap - Using route bounds:', bounds)
-              map.setBounds(bounds, {
-                checkZoomRange: true,
-                zoomMargin: 20
-              })
-            } else {
-              console.log('YandexMap - Route bounds not available, using coordinates')
-              // Если границы маршрута недоступны, центрируем на всех точках
-              map.setBounds(routeCoords, {
-                checkZoomRange: true,
-                zoomMargin: 20
-              })
-            }
-          } catch (err) {
-            console.error("[v0] Error centering map:", err)
-            // Fallback: центрируем на первой точке
-            console.log('YandexMap - Fallback: centering on first point:', routeCoords[0])
-            map.setCenter(routeCoords[0], 12)
-          }
-          
-          // Дополнительная проверка через задержку для случаев, когда маршрут еще строится
-          setTimeout(() => {
-            try {
-              const bounds = multiRoute.getBounds()
-              if (bounds) {
-                map.setBounds(bounds, {
-                  checkZoomRange: true,
-                  zoomMargin: 20
-                })
-              }
-            } catch (err) {
-              console.error("[v0] Error in delayed centering:", err)
-            }
-          }, 2000)
-        }
-      } catch (err) {
-        console.error("[v0] Error drawing route:", err)
-      }
-    }
+			// Геокодируем все адреса из optimizedRoute
+			const geocodePromises = optimizedRoute.map(async (addr, index) => {
+				if (addr.coordinates) {
+					console.log(
+						`YandexMap - Using existing coordinates for ${addr.address}:`,
+						addr.coordinates
+					)
+					return { coords: addr.coordinates, index, address: addr.address }
+				}
 
-    drawRoute()
-  }, [optimizedRoute, clearMap])
+				try {
+					console.log(`YandexMap - Geocoding ${addr.address}...`)
+					const result = await window.ymaps.geocode(addr.address)
+					const firstGeoObject = result.geoObjects.get(0)
+					if (firstGeoObject) {
+						const coords = firstGeoObject.geometry.getCoordinates()
+						console.log(`YandexMap - Geocoded ${addr.address}:`, coords)
+						return { coords, index, address: addr.address }
+					}
+				} catch (err) {
+					console.error(`Error geocoding ${addr.address}:`, err)
+				}
+				return null
+			})
 
-  if (error) {
-    return (
-      <div className="flex h-full w-full items-center justify-center rounded-lg border border-border bg-muted">
-        <div className="text-center">
-          <p className="text-sm text-destructive">{error}</p>
-          <p className="mt-2 text-xs text-muted-foreground">Проверьте подключение к интернету</p>
-        </div>
-      </div>
-    )
-  }
+			const geocodedResults = await Promise.all(geocodePromises)
+			const validResults = geocodedResults.filter(result => result !== null)
 
-  return (
-    <div className="relative h-full w-full">
-      {isLoading && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-muted">
-          <div className="flex flex-col items-center gap-2">
-            <Loader2 className="h-8 w-8 animate-spin text-primary" />
-            <p className="text-sm text-muted-foreground">Загрузка карты...</p>
-          </div>
-        </div>
-      )}
-      <div ref={mapRef} className="h-full w-full rounded-lg" />
-    </div>
-  )
+			console.log('YandexMap - Geocoded results:', validResults)
+
+			if (validResults.length < 2) {
+				console.log(
+					'YandexMap - Not enough valid coordinates after geocoding:',
+					validResults.length
+				)
+				return
+			}
+
+			// Сортируем по индексу, чтобы сохранить порядок маршрута
+			validResults.sort((a, b) => a!.index - b!.index)
+			const routeCoords = validResults.map(result => result!.coords)
+
+			// Добавляем метки для каждой точки маршрута
+			validResults.forEach((result, idx) => {
+				if (result) {
+					const placemark = new window.ymaps.Placemark(
+						result.coords,
+						{
+							balloonContent: `<strong>${idx + 1}. ${result.address}</strong>`,
+							iconContent: String(idx + 1),
+						},
+						{
+							preset: 'islands#blueStretchyIcon',
+						}
+					)
+					map.geoObjects.add(placemark)
+				}
+			})
+
+			console.log('YandexMap - Final route coordinates:', routeCoords)
+
+			// Отладочная информация о координатах
+			routeCoords.forEach((coord, index) => {
+				console.log(
+					`YandexMap - Point ${index + 1}: [${coord[0]}, ${coord[1]}]`
+				)
+			})
+
+			try {
+				console.log('YandexMap - Drawing route with coordinates:', routeCoords)
+				const multiRoute = new window.ymaps.multiRouter.MultiRoute(
+					{
+						referencePoints: routeCoords,
+						params: {
+							routingMode: 'auto',
+						},
+					},
+					{
+						routeActiveStrokeWidth: 6,
+						routeActiveStrokeColor: '#3b82f6',
+					}
+				)
+
+				map.geoObjects.add(multiRoute)
+				console.log('YandexMap - Route added to map successfully')
+
+				// Центрируем карту на маршруте
+				if (routeCoords.length > 0) {
+					console.log('YandexMap - Centering map on route...')
+					try {
+						const bounds = multiRoute.getBounds()
+						if (bounds) {
+							console.log('YandexMap - Using route bounds:', bounds)
+							map.setBounds(bounds, {
+								checkZoomRange: true,
+								zoomMargin: 20,
+							})
+						} else {
+							console.log(
+								'YandexMap - Route bounds not available, using coordinates'
+							)
+							// Если границы маршрута недоступны, центрируем на всех точках
+							map.setBounds(routeCoords, {
+								checkZoomRange: true,
+								zoomMargin: 20,
+							})
+						}
+					} catch (err) {
+						console.error('[v0] Error centering map:', err)
+						// Fallback: центрируем на первой точке
+						console.log(
+							'YandexMap - Fallback: centering on first point:',
+							routeCoords[0]
+						)
+						map.setCenter(routeCoords[0], 12)
+					}
+
+					// Дополнительная проверка через задержку для случаев, когда маршрут еще строится
+					setTimeout(() => {
+						try {
+							const bounds = multiRoute.getBounds()
+							if (bounds) {
+								map.setBounds(bounds, {
+									checkZoomRange: true,
+									zoomMargin: 20,
+								})
+							}
+						} catch (err) {
+							console.error('[v0] Error in delayed centering:', err)
+						}
+					}, 2000)
+				}
+			} catch (err) {
+				console.error('[v0] Error drawing route:', err)
+			}
+		}
+
+		drawRoute()
+	}, [optimizedRoute, clearMap])
+
+	if (error) {
+		return (
+			<div className='flex h-full w-full items-center justify-center rounded-lg border border-border bg-muted'>
+				<div className='text-center'>
+					<p className='text-sm text-destructive'>{error}</p>
+					<p className='mt-2 text-xs text-muted-foreground'>
+						Проверьте подключение к интернету
+					</p>
+				</div>
+			</div>
+		)
+	}
+
+	return (
+		<div className='relative h-full w-full'>
+			{isLoading && (
+				<div className='absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-muted'>
+					<div className='flex flex-col items-center gap-2'>
+						<Loader2 className='h-8 w-8 animate-spin text-primary' />
+						<p className='text-sm text-muted-foreground'>Загрузка карты...</p>
+					</div>
+				</div>
+			)}
+			<div ref={mapRef} className='h-full w-full rounded-lg' />
+		</div>
+	)
 }
