@@ -289,18 +289,102 @@ export function YandexMap({
 
 			try {
 				console.log('YandexMap - Drawing route with coordinates:', routeCoords)
+				console.log(
+					`YandexMap - Total points for routing: ${routeCoords.length}`
+				)
+
 				const multiRoute = new window.ymaps.multiRouter.MultiRoute(
 					{
 						referencePoints: routeCoords,
 						params: {
 							routingMode: 'auto',
+							avoidTrafficJams: false, // Don't avoid traffic to get straighter routes
 						},
 					},
 					{
 						routeActiveStrokeWidth: 6,
 						routeActiveStrokeColor: '#3b82f6',
+						wayPointVisible: false, // Hide waypoint markers (we have our own)
 					}
 				)
+
+				// Listen for route building events
+				multiRoute.model.events.add('requestsuccess', () => {
+					console.log('YandexMap - Route built successfully!')
+					const routes = multiRoute.getRoutes()
+					console.log(
+						`YandexMap - Number of alternative routes: ${routes.getLength()}`
+					)
+					if (routes.getLength() > 0) {
+						const activeRoute = multiRoute.getActiveRoute()
+						const waypointsCount =
+							activeRoute.properties.get('waypoints').length
+						console.log('YandexMap - Active route waypoints:', waypointsCount)
+
+						// Check if all points were included in the route
+						if (waypointsCount < routeCoords.length) {
+							console.warn(
+								`YandexMap - Route skipped ${
+									routeCoords.length - waypointsCount
+								} points!`
+							)
+							console.log(
+								'YandexMap - Adding direct lines between all points as fallback...'
+							)
+
+							// Remove the partial route
+							map.geoObjects.remove(multiRoute)
+
+							// Draw polyline connecting all points
+							const polyline = new window.ymaps.Polyline(
+								routeCoords,
+								{},
+								{
+									strokeColor: '#3b82f6',
+									strokeWidth: 4,
+									strokeOpacity: 0.8,
+								}
+							)
+							map.geoObjects.add(polyline)
+							console.log(
+								'YandexMap - Polyline with all points added successfully'
+							)
+
+							// Center map on all points
+							map.setBounds(routeCoords, {
+								checkZoomRange: true,
+								zoomMargin: 50,
+							})
+						}
+					}
+				})
+
+				multiRoute.model.events.add('requestfail', (error: any) => {
+					console.error('YandexMap - Route building FAILED:', error)
+					console.log('YandexMap - Falling back to polyline...')
+
+					// Remove the failed route
+					map.geoObjects.remove(multiRoute)
+
+					// Draw polyline connecting all points
+					const polyline = new window.ymaps.Polyline(
+						routeCoords,
+						{},
+						{
+							strokeColor: '#3b82f6',
+							strokeWidth: 4,
+							strokeOpacity: 0.8,
+						}
+					)
+					map.geoObjects.add(polyline)
+					console.log('YandexMap - Polyline fallback added')
+
+					// Center map on all points
+					map.setBounds(routeCoords, {
+						checkZoomRange: true,
+						zoomMargin: 50,
+					})
+				})
 
 				map.geoObjects.add(multiRoute)
 				console.log('YandexMap - Route added to map successfully')
