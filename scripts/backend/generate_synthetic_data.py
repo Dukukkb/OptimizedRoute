@@ -18,7 +18,7 @@ class SyntheticTripDataGenerator:
         }
         
         # Параметры для генерации
-        self.base_speed = 40  # км/ч базовая скорость
+        self.base_speed = 24  # км/ч базовая скорость
         self.rush_hour_factor = 0.6  # Снижение скорости в пробках
         self.weekend_factor = 1.3  # Увеличение скорости в выходные
         self.night_factor = 1.2  # Увеличение скорости ночью

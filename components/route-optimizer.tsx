@@ -1,29 +1,26 @@
 'use client'
 
 import { AddressList } from '@/components/address-list'
+import { Meeting, MeetingList } from '@/components/meeting-list'
 import { OptimizedRouteDisplay } from '@/components/optimized-route-display'
 import { RouteEditor } from '@/components/route-editor'
-import { Meeting, MeetingList } from '@/components/meeting-list'
-import { UnifiedForm } from '@/components/unified-form'
-import { useMemo } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { UnifiedForm } from '@/components/unified-form'
 import { YandexMap } from '@/components/yandex-map'
 import {
 	Bookmark,
 	Download,
 	Loader2,
 	Navigation,
+	Settings,
 	Star,
 	Trash2,
 	Upload,
-	Calendar,
-	Clock,
-	MapPin,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import * as XLSX from 'xlsx'
 
@@ -97,15 +94,23 @@ export function RouteOptimizer() {
 	const [currentTime, setCurrentTime] = useState(new Date())
 	const fileInputRef = useRef<HTMLInputElement>(null)
 
+	// Working hours and lunch break settings
+	const [workHours, setWorkHours] = useState({ start: '09:00', end: '18:00' })
+	const [lunchBreak, setLunchBreak] = useState({ start: '13:00', end: '14:00' })
+	const [showWorkHoursSettings, setShowWorkHoursSettings] = useState(false)
+
 	// Мемоизированный список всех адресов (обычные + встречи)
-	const allAddresses = useMemo(() => [
-		...addresses,
-		...meetings.map(meeting => ({
-			id: meeting.id,
-			address: meeting.address,
-			coordinates: meeting.coordinates
-		}))
-	], [addresses, meetings])
+	const allAddresses = useMemo(
+		() => [
+			...addresses,
+			...meetings.map(meeting => ({
+				id: meeting.id,
+				address: meeting.address,
+				coordinates: meeting.coordinates,
+			})),
+		],
+		[addresses, meetings]
+	)
 
 	// Load saved routes from localStorage on mount
 	useEffect(() => {
@@ -162,7 +167,9 @@ export function RouteOptimizer() {
 	}
 
 	const updateMeeting = (updatedMeeting: Meeting) => {
-		setMeetings(meetings.map(m => m.id === updatedMeeting.id ? updatedMeeting : m))
+		setMeetings(
+			meetings.map(m => (m.id === updatedMeeting.id ? updatedMeeting : m))
+		)
 		setEditingMeeting(null)
 		toast.success('Встреча обновлена!')
 	}
@@ -202,19 +209,35 @@ export function RouteOptimizer() {
 
 				// Parse Excel data
 				excelLocations = jsonData.map((row, index) => ({
-					object_number: String(row['Номер объекта'] || row['object_number'] || index + 1),
+					object_number: String(
+						row['Номер объекта'] || row['object_number'] || index + 1
+					),
 					address: String(row['Адрес объекта'] || row['address'] || ''),
-					latitude: parseFloat(String(row['Географическая широта'] || row['latitude'] || 0)),
-					longitude: parseFloat(String(row['Географическая долгота'] || row['longitude'] || 0)),
-					work_start: String(row['Время начала рабочего дня'] || row['work_start'] || '09:00'),
-					work_end: String(row['Время окончания рабочего дня'] || row['work_end'] || '18:00'),
-					lunch_start: String(row['Время начала обеда'] || row['lunch_start'] || '13:00'),
-					lunch_end: String(row['Время окончания обеда'] || row['lunch_end'] || '14:00'),
-					client_level: String(row['Уровень клиента'] || row['client_level'] || 'Standart'),
+					latitude: parseFloat(
+						String(row['Географическая широта'] || row['latitude'] || 0)
+					),
+					longitude: parseFloat(
+						String(row['Географическая долгота'] || row['longitude'] || 0)
+					),
+					work_start: String(
+						row['Время начала рабочего дня'] || row['work_start'] || '09:00'
+					),
+					work_end: String(
+						row['Время окончания рабочего дня'] || row['work_end'] || '18:00'
+					),
+					lunch_start: String(
+						row['Время начала обеда'] || row['lunch_start'] || '13:00'
+					),
+					lunch_end: String(
+						row['Время окончания обеда'] || row['lunch_end'] || '14:00'
+					),
+					client_level: String(
+						row['Уровень клиента'] || row['client_level'] || 'Standart'
+					),
 				}))
 
 				importedAddresses = excelLocations.map(loc => loc.address)
-				
+
 				toast.success(`Загружено ${importedAddresses.length} адресов из Excel`)
 			} else if (fileExtension === 'json') {
 				// JSON format
@@ -248,29 +271,54 @@ export function RouteOptimizer() {
 				return
 			}
 
-			// Filter out duplicates
-			const existingAddressesNormalized = addresses.map(addr =>
-				addr.address.trim().toLowerCase()
-			)
-			const uniqueImportedAddresses: string[] = []
-			const seenAddresses = new Set<string>()
-			let duplicatesCount = 0
+			// ШАГ 1: Удаляем дубликаты ВНУТРИ самого файла
+			const fileUniqueAddresses: string[] = []
+			const seenInFile = new Set<string>()
+			let duplicatesWithinFile = 0
 
 			for (const address of importedAddresses) {
 				const normalizedAddress = address.trim().toLowerCase()
 
-				// Check if already exists in current list or already seen in import
-				if (
-					existingAddressesNormalized.includes(normalizedAddress) ||
-					seenAddresses.has(normalizedAddress)
-				) {
-					duplicatesCount++
+				// Skip empty addresses
+				if (!address || normalizedAddress === '') {
+					continue
+				}
+
+				// Check if duplicate within the file itself
+				if (seenInFile.has(normalizedAddress)) {
+					duplicatesWithinFile++
+					continue
+				}
+
+				fileUniqueAddresses.push(address)
+				seenInFile.add(normalizedAddress)
+			}
+
+			// Показываем информацию о дубликатах внутри файла
+			if (duplicatesWithinFile > 0) {
+				toast.info(`Удалено ${duplicatesWithinFile} дубликатов внутри файла`)
+			}
+
+			// ШАГ 2: Проверяем очищенный список с существующими адресами
+			const existingAddressesNormalized = addresses.map(addr =>
+				addr.address.trim().toLowerCase()
+			)
+			const uniqueImportedAddresses: string[] = []
+			let duplicatesWithExisting = 0
+
+			for (const address of fileUniqueAddresses) {
+				const normalizedAddress = address.trim().toLowerCase()
+
+				// Check if already exists in current list
+				if (existingAddressesNormalized.includes(normalizedAddress)) {
+					duplicatesWithExisting++
 					continue
 				}
 
 				uniqueImportedAddresses.push(address)
-				seenAddresses.add(normalizedAddress)
 			}
+
+			const totalDuplicates = duplicatesWithinFile + duplicatesWithExisting
 
 			if (uniqueImportedAddresses.length === 0) {
 				toast.info('Все адреса из файла уже присутствуют в списке')
@@ -284,29 +332,41 @@ export function RouteOptimizer() {
 			}))
 
 			setAddresses([...addresses, ...newAddresses])
-			
+
 			// If Excel data was imported, save it for smart optimization
 			if (excelLocations.length > 0) {
 				// Filter excel locations to only keep unique ones
-				const uniqueExcelLocations = excelLocations.filter(loc => 
+				const uniqueExcelLocations = excelLocations.filter(loc =>
 					uniqueImportedAddresses.includes(loc.address)
 				)
 				setExcelLocations(uniqueExcelLocations)
-				console.log('Excel locations saved for smart optimization:', uniqueExcelLocations)
+				console.log(
+					'Excel locations saved for smart optimization:',
+					uniqueExcelLocations
+				)
 			} else {
 				// Clear excel locations if importing from non-Excel file
 				if (fileExtension !== 'xls' && fileExtension !== 'xlsx') {
 					setExcelLocations([])
 				}
 			}
-			
+
 			setOptimizedRoute([])
 			setRouteStats({})
 
-			if (duplicatesCount > 0) {
-				toast.success(
-					`Импортировано ${newAddresses.length} адресов. Пропущено дубликатов: ${duplicatesCount}`
-				)
+			// Итоговое сообщение
+			if (totalDuplicates > 0) {
+				const parts = []
+				parts.push(`Импортировано ${newAddresses.length} адресов`)
+				
+				if (duplicatesWithinFile > 0) {
+					parts.push(`удалено ${duplicatesWithinFile} дубликатов в файле`)
+				}
+				if (duplicatesWithExisting > 0) {
+					parts.push(`пропущено ${duplicatesWithExisting} существующих`)
+				}
+				
+				toast.success(parts.join(', '))
 			} else {
 				toast.success(`Успешно импортировано ${newAddresses.length} адресов`)
 			}
@@ -324,11 +384,11 @@ export function RouteOptimizer() {
 	const removeAddress = (id: string) => {
 		const addressToRemove = addresses.find(addr => addr.id === id)
 		const updatedAddresses = addresses.filter(addr => addr.id !== id)
-		
+
 		setAddresses(updatedAddresses)
 		setOptimizedRoute([])
 		setRouteStats({})
-		
+
 		// Remove from Excel locations if it was from Excel import
 		if (addressToRemove && excelLocations.length > 0) {
 			const updatedExcelLocations = excelLocations.filter(
@@ -336,7 +396,7 @@ export function RouteOptimizer() {
 			)
 			setExcelLocations(updatedExcelLocations)
 		}
-		
+
 		// Clear Excel locations if all addresses are removed
 		if (updatedAddresses.length === 0) {
 			setExcelLocations([])
@@ -355,14 +415,43 @@ export function RouteOptimizer() {
 		[]
 	)
 
+	// Функция для проверки попадания времени в рабочие часы и обед
+	const checkTimeConstraints = (estimatedTime: Date) => {
+		const hours = estimatedTime.getHours()
+		const minutes = estimatedTime.getMinutes()
+		const timeStr = `${hours.toString().padStart(2, '0')}:${minutes
+			.toString()
+			.padStart(2, '0')}`
+
+		const warnings: string[] = []
+
+		// Проверка рабочих часов
+		if (timeStr < workHours.start || timeStr > workHours.end) {
+			warnings.push(
+				`⏰ Время ${timeStr} вне рабочих часов (${workHours.start}-${workHours.end})`
+			)
+		}
+
+		// Проверка обеденного перерыва
+		if (timeStr >= lunchBreak.start && timeStr < lunchBreak.end) {
+			warnings.push(
+				`🍽️ Время ${timeStr} попадает на обеденный перерыв (${lunchBreak.start}-${lunchBreak.end})`
+			)
+		}
+
+		return warnings
+	}
+
 	const optimizeRoute = async () => {
 		if (addresses.length < 2 && meetings.length === 0) {
-			toast.error('Добавьте минимум 2 адреса или встречи для оптимизации маршрута')
+			toast.error(
+				'Добавьте минимум 2 адреса или встречи для оптимизации маршрута'
+			)
 			return
 		}
 
 		setIsOptimizing(true)
-		
+
 		// Clear previous results and force map clearing
 		setOptimizedRoute([])
 		setRouteStats({})
@@ -371,7 +460,7 @@ export function RouteOptimizer() {
 		try {
 			// Check if we have Excel data for smart optimization
 			const useExcelOptimization = excelLocations.length > 0
-			
+
 			// Подготавливаем данные для отправки
 			const requestData: any = {
 				addresses: addresses.map(addr => addr.address),
@@ -381,7 +470,9 @@ export function RouteOptimizer() {
 			if (useExcelOptimization) {
 				requestData.locations = excelLocations
 				console.log('Using Excel data for smart optimization:', excelLocations)
-				toast.info('Используется умная оптимизация с учетом времени работы и VIP статусов')
+				toast.info(
+					'Используется умная оптимизация с учетом времени работы и VIP статусов'
+				)
 			}
 
 			// Если есть встречи, добавляем их в запрос
@@ -394,12 +485,12 @@ export function RouteOptimizer() {
 					end_time: meeting.endTime,
 					duration: meeting.duration,
 					priority: meeting.priority,
-					coordinates: meeting.coordinates
+					coordinates: meeting.coordinates,
 				}))
 			}
 
 			// Выбираем endpoint в зависимости от типа данных
-			const endpoint = useExcelOptimization 
+			const endpoint = useExcelOptimization
 				? 'http://localhost:8000/optimize-with-excel-data'
 				: 'http://localhost:8000/optimize-with-meetings'
 
@@ -415,43 +506,55 @@ export function RouteOptimizer() {
 			if (!response.ok) {
 				const errorText = await response.text()
 				console.error('Backend error:', errorText)
-				throw new Error(`Ошибка оптимизации маршрута: ${response.status} - ${errorText}`)
+				throw new Error(
+					`Ошибка оптимизации маршрута: ${response.status} - ${errorText}`
+				)
 			}
 
 			const data = await response.json()
-			
+
 			// Используем координаты из ответа бэкенда
-			const optimizedAddresses = data.optimized_route_with_coords?.map(
-				(item: any, index: number) => ({
+			const optimizedAddresses =
+				data.optimized_route_with_coords?.map((item: any, index: number) => ({
 					id: `opt-${index}`,
 					address: item.address,
-					coordinates: item.coordinates
-				})
-			) || data.optimized_addresses.map(
-				(addr: string, index: number) => {
+					coordinates: item.coordinates,
+				})) ||
+				data.optimized_addresses.map((addr: string, index: number) => {
 					const found = addresses.find(a => a.address === addr)
 					if (found) {
 						return found
 					}
-					
+
 					// Если адрес не найден в исходном списке, ищем в встречах
 					const meetingFound = meetings.find(m => m.address === addr)
 					if (meetingFound && meetingFound.coordinates) {
-						return { 
-							id: `meeting-${meetingFound.id}`, 
-							address: addr, 
-							coordinates: meetingFound.coordinates 
+						return {
+							id: `meeting-${meetingFound.id}`,
+							address: addr,
+							coordinates: meetingFound.coordinates,
 						}
 					}
-					
-					return { id: `opt-${index}`, address: addr }
-				}
-			)
 
-			console.log('RouteOptimizer - optimizedAddresses:', optimizedAddresses)
-			setOptimizedRoute(optimizedAddresses)
+					return { id: `opt-${index}`, address: addr }
+				})
+
+			// Фильтруем дубликаты в оптимизированном маршруте
+			const uniqueOptimizedAddresses: Address[] = []
+			const seenAddresses = new Set<string>()
+
+			for (const addr of optimizedAddresses) {
+				const addressKey = addr.address.toLowerCase().trim()
+				if (!seenAddresses.has(addressKey)) {
+					seenAddresses.add(addressKey)
+					uniqueOptimizedAddresses.push(addr)
+				}
+			}
+
+			console.log('RouteOptimizer - optimizedAddresses:', uniqueOptimizedAddresses)
+			setOptimizedRoute(uniqueOptimizedAddresses)
 			// Сохраняем оригинальный оптимизированный маршрут для сброса
-			window.originalOptimizedRoute = [...optimizedAddresses]
+			window.originalOptimizedRoute = [...uniqueOptimizedAddresses]
 			setRouteStats({
 				totalDistance: data.total_distance,
 				totalTime: data.total_time,
@@ -459,11 +562,31 @@ export function RouteOptimizer() {
 				meetingsSchedule: data.meetings_schedule,
 			})
 			setClearMap(false) // Reset clear flag
-			
+
+			// Проверяем, попадает ли конец маршрута в рабочие часы/обед
+			if (data.total_time) {
+				const estimatedEndTime = new Date()
+				estimatedEndTime.setSeconds(
+					estimatedEndTime.getSeconds() + data.total_time
+				)
+
+				const timeWarnings = checkTimeConstraints(estimatedEndTime)
+
+				if (timeWarnings.length > 0) {
+					// Показываем предупреждения о времени
+					setTimeout(() => {
+						timeWarnings.forEach(warning => {
+							toast.warning(warning, { duration: 6000 })
+						})
+					}, 500)
+				}
+			}
+
 			// Показываем результат
-			const message = meetings.length > 0 
-				? '🤖 Оптимизация с учетом встреч завершена! Маршрут построен с учетом времени и приоритетов'
-				: '🤖 ML оптимизация завершена! Маршрут построен с учетом трафика'
+			const message =
+				meetings.length > 0
+					? '🤖 Оптимизация с учетом встреч завершена! Маршрут построен с учетом времени и приоритетов'
+					: '🤖 ML оптимизация завершена! Маршрут построен с учетом трафика'
 			toast.success(message)
 		} catch (error) {
 			console.error('Error optimizing route:', error)
@@ -568,9 +691,12 @@ export function RouteOptimizer() {
 		if (!window.originalOptimizedRoute) {
 			window.originalOptimizedRoute = [...optimizedRoute]
 		}
-		
+
 		// Восстанавливаем оригинальный маршрут
-		if (window.originalOptimizedRoute && window.originalOptimizedRoute.length > 0) {
+		if (
+			window.originalOptimizedRoute &&
+			window.originalOptimizedRoute.length > 0
+		) {
 			setOptimizedRoute([...window.originalOptimizedRoute])
 			setClearMap(true) // Очищаем карту
 			setTimeout(() => setClearMap(false), 100)
@@ -579,7 +705,6 @@ export function RouteOptimizer() {
 			toast.error('Нет сохраненного оптимизированного маршрута')
 		}
 	}
-
 
 	return (
 		<div className='min-h-screen bg-gradient-to-br from-background via-secondary/20 to-background'>
@@ -637,13 +762,14 @@ export function RouteOptimizer() {
 								Управление маршрутом
 							</h3>
 							<p className='mt-1 text-sm text-muted-foreground'>
-								Добавьте минимум 2 адреса или встречи для построения оптимального маршрута
+								Добавьте минимум 2 адреса или встречи для построения
+								оптимального маршрута
 							</p>
 						</div>
 
 						{/* Unified Form with Dropdown */}
 						<div className='mb-4'>
-							<UnifiedForm 
+							<UnifiedForm
 								onAddAddress={addAddress}
 								onAddMeeting={addMeeting}
 								onUpdateMeeting={updateMeeting}
@@ -779,9 +905,106 @@ export function RouteOptimizer() {
 							</div>
 						)}
 
+						{/* Working Hours Settings */}
+						<div className='mb-4'>
+							<Button
+								onClick={() => setShowWorkHoursSettings(!showWorkHoursSettings)}
+								variant='outline'
+								className='w-full'
+								size='sm'
+							>
+								<Settings className='mr-2 h-4 w-4' />
+								Настройки рабочего времени
+							</Button>
+
+							{showWorkHoursSettings && (
+								<div className='mt-3 space-y-3 rounded-lg border bg-muted/50 p-4'>
+									<div>
+										<Label className='text-sm font-medium'>Рабочие часы</Label>
+										<div className='mt-2 grid grid-cols-2 gap-2'>
+											<div>
+												<Label className='text-xs text-muted-foreground'>
+													Начало
+												</Label>
+												<Input
+													type='time'
+													value={workHours.start}
+													onChange={e =>
+														setWorkHours({
+															...workHours,
+															start: e.target.value,
+														})
+													}
+													className='mt-1'
+												/>
+											</div>
+											<div>
+												<Label className='text-xs text-muted-foreground'>
+													Конец
+												</Label>
+												<Input
+													type='time'
+													value={workHours.end}
+													onChange={e =>
+														setWorkHours({ ...workHours, end: e.target.value })
+													}
+													className='mt-1'
+												/>
+											</div>
+										</div>
+									</div>
+
+									<div>
+										<Label className='text-sm font-medium'>
+											Обеденный перерыв
+										</Label>
+										<div className='mt-2 grid grid-cols-2 gap-2'>
+											<div>
+												<Label className='text-xs text-muted-foreground'>
+													Начало
+												</Label>
+												<Input
+													type='time'
+													value={lunchBreak.start}
+													onChange={e =>
+														setLunchBreak({
+															...lunchBreak,
+															start: e.target.value,
+														})
+													}
+													className='mt-1'
+												/>
+											</div>
+											<div>
+												<Label className='text-xs text-muted-foreground'>
+													Конец
+												</Label>
+												<Input
+													type='time'
+													value={lunchBreak.end}
+													onChange={e =>
+														setLunchBreak({
+															...lunchBreak,
+															end: e.target.value,
+														})
+													}
+													className='mt-1'
+												/>
+											</div>
+										</div>
+									</div>
+
+									<div className='pt-2 text-xs text-muted-foreground'>
+										💡 При оптимизации будет проверяться, попадает ли конец
+										маршрута в рабочее время
+									</div>
+								</div>
+							)}
+						</div>
+
 						<Button
 							onClick={optimizeRoute}
-							disabled={(addresses.length + meetings.length < 2) || isOptimizing}
+							disabled={addresses.length + meetings.length < 2 || isOptimizing}
 							className='w-full'
 							size='lg'
 						>
@@ -820,7 +1043,7 @@ export function RouteOptimizer() {
 						</div>
 
 						{optimizedRoute.length > 0 && (
-							<div className="mb-6">
+							<div className='mb-6'>
 								<RouteEditor
 									route={optimizedRoute}
 									onRouteChange={handleRouteChange}
@@ -839,8 +1062,6 @@ export function RouteOptimizer() {
 					</Card>
 				</div>
 			</section>
-
-
 		</div>
 	)
 }

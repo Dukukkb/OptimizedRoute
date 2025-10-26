@@ -114,9 +114,9 @@ class YandexTrafficCollector:
         """
         try:
             meta_data = geo_object.get('metaDataProperty', {}).get('GeocoderMetaData', {})
-            return float(meta_data.get('speed', 40))  # По умолчанию 40 км/ч
+            return float(meta_data.get('speed', 24))  # По умолчанию 24 км/ч
         except Exception:
-            return 40.0
+            return 24.0
     
     def _extract_jams_count(self, geo_object: dict) -> int:
         """

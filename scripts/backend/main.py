@@ -77,7 +77,7 @@ def haversine_distance(coord1: tuple, coord2: tuple) -> float:
     Calculate the great circle distance between two points 
     on the earth (specified in decimal degrees)
     Expects coordinates in (latitude, longitude) format
-    Returns distance in meters
+    Returns distance in meters, multiplied by 1.2 to account for real roads
     """
     lat1, lon1 = coord1
     lat2, lon2 = coord2
@@ -94,7 +94,8 @@ def haversine_distance(coord1: tuple, coord2: tuple) -> float:
     # Radius of earth in meters
     r = 6371000
     
-    return c * r
+    # Multiply by 1.2 to account for real roads (turns, detours, etc.)
+    return c * r * 1.2
 
 def geocode_address(address: str) -> Optional[tuple]:
     """
@@ -280,19 +281,51 @@ def optimize_route_brute_force_with_traffic(addresses: List[str], coordinates: L
 
 def calculate_traffic_aware_time(coordinates: List[tuple], current_time: datetime) -> float:
     """
-    Расчет времени в пути с учетом трафика
+    Расчет времени в пути с учетом:
+    - Random Forest ML модели для трафика
+    - Городских факторов (светофоры, остановки, повороты)
+    - Динамической скорости по типу поездки
     """
     total_time = 0
-    for i in range(len(coordinates) - 1):
+    num_segments = len(coordinates) - 1
+    
+    for i in range(num_segments):
         distance = haversine_distance(coordinates[i], coordinates[i + 1])
+        
+        # 1. ML модель предсказывает трафик
         traffic_level = traffic_predictor.predict_traffic_level(coordinates[i], current_time)
         
-        # Корректировка скорости с учетом трафика
-        base_speed = 40  # км/ч
-        traffic_speed = base_speed * (1 - traffic_level * 0.6)  # -60% при пробках
+        # 2. Базовая скорость зависит от расстояния между точками
+        if distance < 1000:  # До 1 км - узкие городские улицы
+            base_speed = 16  # км/ч (медленнее из-за светофоров)
+        elif distance < 3000:  # 1-3 км - районные дороги
+            base_speed = 22  # км/ч
+        elif distance < 10000:  # 3-10 км - основные дороги
+            base_speed = 27  # км/ч
+        else:  # >10 км - возможна магистраль
+            base_speed = 35  # км/ч (быстрее)
         
-        segment_time = (distance / 1000) / traffic_speed * 3600  # в секундах
-        total_time += segment_time
+        # 3. Применяем трафик от ML модели
+        traffic_speed = base_speed * (1 - traffic_level * 0.6)
+        
+        # 4. Базовое время в пути
+        segment_time = (distance / 1000) / traffic_speed * 3600  # секунды
+        
+        # 5. Добавляем время на светофоры (каждые 500м примерно 1 светофор)
+        # В городе средняя остановка на светофоре = 20-30 секунд
+        traffic_lights_time = (distance / 500) * 28  # секунды (увеличено)
+        
+        # 6. Добавляем время на поворот между сегментами (~10-15 сек)
+        turn_time = 15 if i > 0 else 0  # секунды (увеличено)
+        
+        total_time += segment_time + traffic_lights_time + turn_time
+    
+    # 7. Добавляем время на каждую остановку (парковка + выход/вход в здание)
+    # На каждую точку маршрута: ~1.5-2 минуты
+    num_stops = len(coordinates)
+    stops_time = num_stops * 85  # 85 секунд = ~1.4 минуты на точку (увеличено)
+    
+    total_time += stops_time
     
     return total_time
 
@@ -303,7 +336,7 @@ def get_traffic_info_for_route(coordinates: List[tuple], current_time: datetime)
     traffic_info = []
     for i, coord in enumerate(coordinates):
         traffic_level = traffic_predictor.predict_traffic_level(coord, current_time)
-        predicted_speed = 40 * (1 - traffic_level * 0.6)  # км/ч
+        predicted_speed = 24 * (1 - traffic_level * 0.6)  # км/ч
         
         traffic_info.append({
             "step": i + 1,
@@ -350,7 +383,7 @@ def calculate_travel_time_between_points(coord1: tuple, coord2: tuple, current_t
     traffic_level = traffic_predictor.predict_traffic_level(coord1, current_time)
     
     # Корректировка скорости с учетом трафика
-    base_speed = 40  # км/ч
+    base_speed = 24  # км/ч
     traffic_speed = base_speed * (1 - traffic_level * 0.6)  # -60% при пробках
     
     # Время в минутах
@@ -361,6 +394,16 @@ def optimize_route_with_meetings(addresses: List[str], meetings: List[Meeting], 
     """
     Оптимизация маршрута с учетом встреч и их временных ограничений
     """
+    # Удаляем дубликаты в адресах
+    seen_addresses = set()
+    unique_addresses = []
+    for addr in addresses:
+        addr_key = addr.lower().strip()
+        if addr_key not in seen_addresses:
+            seen_addresses.add(addr_key)
+            unique_addresses.append(addr)
+    addresses = unique_addresses
+    
     # Фильтруем доступные встречи
     available_meetings = filter_available_meetings(meetings, current_time)
     
@@ -701,11 +744,11 @@ async def optimize_route(request: OptimizeRequest):
     
     # Calculate savings
     distance_saved = original_distance - optimized_distance
-    # Estimate time saved (assuming average speed of 40 km/h in city)
-    time_saved = (distance_saved / 1000) * (60 / 40) * 60  # in seconds
+    # Estimate time saved (assuming average speed of 30 km/h in city)
+    time_saved = (distance_saved / 1000) * (60 / 30) * 60  # in seconds
     
     # Estimate total time (in seconds)
-    total_time = (optimized_distance / 1000) * (60 / 40) * 60
+    total_time = (optimized_distance / 1000) * (60 / 30) * 60
     
     print(f"Original distance: {original_distance:.2f}m")
     print(f"Optimized distance: {optimized_distance:.2f}m")
@@ -916,6 +959,17 @@ async def optimize_route_with_excel_data(request: OptimizeRequest):
         if not locations or len(locations) < 2:
             raise HTTPException(status_code=400, detail="Требуется минимум 2 местоположения")
         
+        # Удаляем дубликаты по адресу (оставляем первое вхождение)
+        seen_addresses = set()
+        unique_locations = []
+        for loc in locations:
+            address_key = loc.address.lower().strip()
+            if address_key not in seen_addresses:
+                seen_addresses.add(address_key)
+                unique_locations.append(loc)
+        
+        locations = unique_locations
+        
         print(f"\n📊 Smart optimization with Excel data:")
         print(f"  - Total locations: {len(locations)}")
         
@@ -924,8 +978,8 @@ async def optimize_route_with_excel_data(request: OptimizeRequest):
         current_minute = current_time.minute
         current_time_str = f"{current_hour:02d}:{current_minute:02d}"
         
-        # Prepare locations with scores
-        scored_locations = []
+        # Prepare locations with metadata
+        locations_data = []
         
         for loc in locations:
             # Convert coordinates to (lat, lon) format
@@ -934,14 +988,7 @@ async def optimize_route_with_excel_data(request: OptimizeRequest):
             # Predict traffic level for this location
             traffic_level = traffic_predictor.predict_traffic_level(coords, current_time)
             
-            # Calculate priority score
-            score = 0
-            
-            # 1. VIP clients get highest priority
-            if loc.client_level.lower() == 'vip':
-                score += 100
-            
-            # 2. Check if location is open now
+            # Parse time data
             work_start_hour, work_start_min = map(int, loc.work_start.split(':'))
             work_end_hour, work_end_min = map(int, loc.work_end.split(':'))
             lunch_start_hour, lunch_start_min = map(int, loc.lunch_start.split(':'))
@@ -955,59 +1002,111 @@ async def optimize_route_with_excel_data(request: OptimizeRequest):
             
             # Check if currently in lunch break
             is_lunch_time = lunch_start_minutes <= current_minutes < lunch_end_minutes
-            if is_lunch_time:
-                score -= 50  # Avoid lunch time
             
             # Check if location is open
             is_open = work_start_minutes <= current_minutes < work_end_minutes
-            if not is_open:
-                score -= 30  # Penalize closed locations
             
-            # 3. Traffic consideration (lower traffic = higher score)
-            traffic_score = (5 - traffic_level) * 10  # traffic_level 1-5, so score 40-0
-            score += traffic_score
+            # Time until closing (urgency)
+            minutes_until_closing = work_end_minutes - current_minutes if is_open else 0
             
-            # 4. Time until closing (urgency)
-            if is_open:
-                minutes_until_closing = work_end_minutes - current_minutes
-                if minutes_until_closing < 60:  # Less than 1 hour
-                    score += 50  # Visit ASAP
-                elif minutes_until_closing < 120:  # Less than 2 hours
-                    score += 30  # Visit soon
-            
-            scored_locations.append({
+            locations_data.append({
                 'location': loc,
                 'coords': coords,
-                'score': score,
                 'traffic_level': traffic_level,
                 'is_open': is_open,
-                'is_lunch_time': is_lunch_time
+                'is_lunch_time': is_lunch_time,
+                'minutes_until_closing': minutes_until_closing,
+                'is_vip': loc.client_level.lower() == 'vip'
             })
         
-        # Sort by score (highest first)
-        scored_locations.sort(key=lambda x: x['score'], reverse=True)
+        # Weighted TSP - calculate weight matrix
+        n = len(locations_data)
+        weight_matrix = [[0] * n for _ in range(n)]
         
-        # Build optimized route
+        for i in range(n):
+            for j in range(n):
+                if i == j:
+                    continue
+                
+                loc_i = locations_data[i]
+                loc_j = locations_data[j]
+                
+                # Base: physical distance
+                distance = haversine_distance(loc_i['coords'], loc_j['coords'])
+                
+                # Traffic multiplier (1.0 - 2.5x based on traffic level)
+                traffic_multiplier = 1.0 + (loc_j['traffic_level'] - 1) * 0.375
+                
+                # Weight = distance * traffic
+                weight = distance * traffic_multiplier
+                
+                # Penalties for destination (j)
+                penalty = 0
+                
+                # Lunch penalty - избегаем обеда
+                if loc_j['is_lunch_time']:
+                    penalty += 3000  # 3km penalty
+                
+                # Closed location penalty - сильный штраф за закрытые
+                if not loc_j['is_open']:
+                    penalty += 5000  # 5km penalty
+                
+                # Urgency bonus - срочные места (скоро закроются) становятся "ближе"
+                if loc_j['is_open'] and loc_j['minutes_until_closing'] > 0:
+                    if loc_j['minutes_until_closing'] < 60:  # < 1 hour
+                        penalty -= 2000  # Bonus: "приближаем" срочные точки
+                    elif loc_j['minutes_until_closing'] < 120:  # < 2 hours
+                        penalty -= 1000  # Меньший bonus
+                
+                # VIP bonus - небольшое преимущество при прочих равных
+                if loc_j['is_vip']:
+                    penalty -= 300  # Небольшой bonus (~300m)
+                
+                weight_matrix[i][j] = weight + penalty
+        
+        # Solve weighted TSP using greedy nearest neighbor
+        visited = [False] * n
+        route_indices = []
+        current_idx = 0  # Start from first location
+        route_indices.append(current_idx)
+        visited[current_idx] = True
+        
+        for _ in range(n - 1):
+            best_next = -1
+            best_weight = float('inf')
+            
+            for next_idx in range(n):
+                if not visited[next_idx]:
+                    if weight_matrix[current_idx][next_idx] < best_weight:
+                        best_weight = weight_matrix[current_idx][next_idx]
+                        best_next = next_idx
+            
+            if best_next != -1:
+                route_indices.append(best_next)
+                visited[best_next] = True
+                current_idx = best_next
+        
+        # Build optimized route based on TSP solution
         optimized_addresses = []
         route_with_coords = []
         
-        for scored_loc in scored_locations:
-            loc = scored_loc['location']
+        for idx in route_indices:
+            loc_data = locations_data[idx]
+            loc = loc_data['location']
             optimized_addresses.append(loc.address)
             route_with_coords.append({
                 'address': loc.address,
-                'coordinates': scored_loc['coords'],
+                'coordinates': loc_data['coords'],
                 'client_level': loc.client_level,
                 'work_hours': f"{loc.work_start}-{loc.work_end}",
                 'lunch_break': f"{loc.lunch_start}-{loc.lunch_end}",
-                'traffic_level': scored_loc['traffic_level'],
-                'score': scored_loc['score'],
-                'is_open': scored_loc['is_open'],
-                'is_lunch_time': scored_loc['is_lunch_time']
+                'traffic_level': loc_data['traffic_level'],
+                'is_open': loc_data['is_open'],
+                'is_lunch_time': loc_data['is_lunch_time']
             })
         
         # Calculate total distance and time WITH Random Forest traffic prediction
-        optimized_coords = [scored_loc['coords'] for scored_loc in scored_locations]
+        optimized_coords = [locations_data[idx]['coords'] for idx in route_indices]
         total_distance = calculate_route_distance(optimized_coords)
         
         # Use Random Forest to predict traffic and calculate realistic time
@@ -1024,10 +1123,10 @@ async def optimize_route_with_excel_data(request: OptimizeRequest):
         distance_saved = original_distance - total_distance if original_distance > 0 else 0
         time_saved = original_time - total_time if original_time > 0 else 0
         
-        print(f"\n✅ Smart optimization completed:")
-        print(f"  - Route optimized with traffic prediction")
-        print(f"  - VIP clients prioritized")
-        print(f"  - Lunch breaks avoided")
+        print(f"\n✅ Weighted TSP optimization completed:")
+        print(f"  - Algorithm: Greedy Nearest Neighbor with weighted edges")
+        print(f"  - Factors: Distance × Traffic + Penalties (lunch, closed) + Bonuses (urgency, VIP)")
+        print(f"  - VIP priority: Small bonus (~300m) при прочих равных")
         print(f"  - Total distance: {total_distance:.2f}m ({total_distance/1000:.1f} km)")
         print(f"  - Total time: {total_time:.0f}s ({total_time/60:.1f} min) 🤖 ML-predicted")
         print(f"  - Distance saved: {distance_saved:.2f}m ({distance_saved/1000:.1f} km)")
@@ -1042,7 +1141,7 @@ async def optimize_route_with_excel_data(request: OptimizeRequest):
                 "distance": distance_saved,
                 "time": time_saved
             },
-            "optimization_method": "smart_excel_ml",
+            "optimization_method": "weighted_tsp_ml",
             "current_time": current_time_str
         }
         

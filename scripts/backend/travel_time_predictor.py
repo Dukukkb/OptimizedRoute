@@ -197,7 +197,7 @@ class TravelTimePredictor:
     
     def _fallback_prediction(self, distance: float, traffic_level: float) -> float:
         """Простое предсказание если модель не обучена"""
-        base_speed = 40  # км/ч
+        base_speed = 24  # км/ч
         traffic_speed = base_speed * (1 - traffic_level * 0.6)
         return (distance / traffic_speed) * 60
     

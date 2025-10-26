@@ -38,7 +38,7 @@ class MLRouteOptimizer:
         print("✅ ML модели загружены")
     
     def haversine_distance(self, coord1: Tuple[float, float], coord2: Tuple[float, float]) -> float:
-        """Рассчитываем расстояние между координатами в км"""
+        """Рассчитываем расстояние между координатами в км с учетом реальных дорог (×1.2)"""
         if coord1 is None or coord2 is None:
             return 0.0
         
@@ -62,7 +62,8 @@ class MLRouteOptimizer:
         a = math.sin(dlat/2)**2 + math.cos(lat1_rad) * math.cos(lat2_rad) * math.sin(dlon/2)**2
         c = 2 * math.asin(math.sqrt(a))
         
-        return R * c
+        # Умножаем на 1.2 для учета реальных дорог (повороты, объезды)
+        return R * c * 1.2
     
     def calculate_travel_time_ml(self, coord1: Tuple[float, float], coord2: Tuple[float, float], 
                                 current_time: datetime) -> float:
