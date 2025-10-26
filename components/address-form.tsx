@@ -8,6 +8,8 @@ import { Plus, MapPin } from "lucide-react"
 
 interface AddressFormProps {
   onAddAddress: (address: string) => void
+  placeholder?: string
+  initialValue?: string
 }
 
 interface Suggestion {
@@ -15,7 +17,7 @@ interface Suggestion {
   description: string
 }
 
-export function AddressForm({ onAddAddress }: AddressFormProps) {
+export function AddressForm({ onAddAddress, placeholder = "Введите адрес" }: AddressFormProps) {
   const [newAddress, setNewAddress] = useState("")
   const [suggestions, setSuggestions] = useState<Suggestion[]>([])
   const [showSuggestions, setShowSuggestions] = useState(false)
@@ -23,7 +25,7 @@ export function AddressForm({ onAddAddress }: AddressFormProps) {
   const [ymapsReady, setYmapsReady] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const suggestionsRef = useRef<HTMLDivElement>(null)
-  const debounceTimerRef = useRef<NodeJS.Timeout>()
+  const debounceTimerRef = useRef<NodeJS.Timeout | undefined>(undefined)
 
   // Check if Yandex Maps API is ready
   useEffect(() => {
@@ -177,7 +179,7 @@ export function AddressForm({ onAddAddress }: AddressFormProps) {
         <div className="relative flex-1">
           <Input
             ref={inputRef}
-            placeholder="Введите адрес (минимум 3 символа)..."
+            placeholder={placeholder}
             value={newAddress}
             onChange={(e) => setNewAddress(e.target.value)}
             onKeyDown={handleKeyDown}

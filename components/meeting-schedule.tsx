@@ -62,6 +62,9 @@ export function MeetingSchedule({ schedule }: MeetingScheduleProps) {
 	}
 
 	const formatTime = (timeString: string) => {
+		if (!timeString || timeString === "undefined" || timeString === "В любое время") {
+			return "В любое время"
+		}
 		if (timeString === "Уже на месте") {
 			return timeString
 		}
@@ -117,7 +120,11 @@ export function MeetingSchedule({ schedule }: MeetingScheduleProps) {
 									<div className="flex items-center gap-2">
 										<Clock className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
 										<span>
-											{item.start_time} - {item.end_time}
+											{item.start_time === "В любое время" || item.start_time === "undefined" 
+												? "В любое время" 
+												: item.start_time} - {item.end_time === "В любое время" || item.end_time === "undefined" 
+												? "В любое время" 
+												: item.end_time}
 										</span>
 									</div>
 

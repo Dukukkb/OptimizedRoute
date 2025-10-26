@@ -34,6 +34,8 @@ export function YandexMap({
 	const [error, setError] = useState<string | null>(null)
 	const geocodedAddressesRef = useRef<Set<string>>(new Set())
 	const isDrawingRouteRef = useRef<boolean>(false) // Флаг для предотвращения одновременного рисования
+	const userMovedMapRef = useRef<boolean>(false) // Флаг для отслеживания перемещения карты пользователем
+	const lastRouteHashRef = useRef<string>('') // Хеш последнего маршрута для сравнения
 
 	useEffect(() => {
 		const apiKey =
@@ -78,7 +80,7 @@ export function YandexMap({
 		}
 	}, [])
 
-	const initMap = () => {
+		const initMap = () => {
 		if (!mapRef.current) return
 
 		try {
@@ -86,6 +88,11 @@ export function YandexMap({
 				center: [47.2357, 39.7015],
 				zoom: 11,
 				controls: ['zoomControl', 'fullscreenControl'],
+			})
+
+			// Отслеживаем перемещение карты пользователем
+			map.events.add('actionend', () => {
+				userMovedMapRef.current = true
 			})
 
 			mapInstanceRef.current = map
@@ -102,8 +109,15 @@ export function YandexMap({
 		if (clearMap && mapInstanceRef.current) {
 			mapInstanceRef.current.geoObjects.removeAll()
 			geocodedAddressesRef.current.clear()
+			// Сбрасываем флаг перемещения карты при очистке
+			userMovedMapRef.current = false
 		}
 	}, [clearMap])
+
+	// Сбрасываем флаг перемещения карты при изменении адресов
+	useEffect(() => {
+		userMovedMapRef.current = false
+	}, [addresses])
 
 	useEffect(() => {
 		if (!mapInstanceRef.current || !window.ymaps) return
@@ -389,8 +403,8 @@ export function YandexMap({
 				map.geoObjects.add(multiRoute)
 				console.log('YandexMap - Route added to map successfully')
 
-				// Центрируем карту на маршруте
-				if (routeCoords.length > 0) {
+				// Центрируем карту на маршруте только если пользователь не перемещал карту
+				if (routeCoords.length > 0 && !userMovedMapRef.current) {
 					console.log('YandexMap - Centering map on route...')
 					try {
 						const bounds = multiRoute.getBounds()
@@ -422,18 +436,22 @@ export function YandexMap({
 
 					// Дополнительная проверка через задержку для случаев, когда маршрут еще строится
 					setTimeout(() => {
-						try {
-							const bounds = multiRoute.getBounds()
-							if (bounds) {
-								map.setBounds(bounds, {
-									checkZoomRange: true,
-									zoomMargin: 20,
-								})
+						if (!userMovedMapRef.current) {
+							try {
+								const bounds = multiRoute.getBounds()
+								if (bounds) {
+									map.setBounds(bounds, {
+										checkZoomRange: true,
+										zoomMargin: 20,
+									})
+								}
+							} catch (err) {
+								console.error('[v0] Error in delayed centering:', err)
 							}
-						} catch (err) {
-							console.error('[v0] Error in delayed centering:', err)
 						}
 					}, 2000)
+				} else if (userMovedMapRef.current) {
+					console.log('YandexMap - User moved map, skipping auto-centering')
 				}
 			} catch (err) {
 				console.error('[v0] Error drawing route:', err)
