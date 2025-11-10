@@ -489,13 +489,16 @@ export function RouteOptimizer() {
 				}))
 			}
 
-			// Выбираем endpoint в зависимости от типа данных
-			const endpoint = useExcelOptimization
-				? 'http://localhost:8000/optimize-with-excel-data'
-				: 'http://localhost:8000/optimize-with-meetings'
+		// Получаем базовый URL API из переменных окружения
+		const apiUrl = process.env.NEXT_PUBLIC_API_URL || '/api'
+		
+		// Выбираем endpoint в зависимости от типа данных
+		const endpoint = useExcelOptimization
+			? `${apiUrl}/optimize-with-excel-data`
+			: `${apiUrl}/optimize-with-meetings`
 
-			// Используем соответствующий эндпоинт
-			const response = await fetch(endpoint, {
+		// Используем соответствующий эндпоинт
+		const response = await fetch(endpoint, {
 				method: 'POST',
 				headers: {
 					'Content-Type': 'application/json',

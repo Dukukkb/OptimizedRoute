@@ -1,0 +1,79 @@
+version: '3.8'
+
+services:
+  # Nginx Reverse Proxy
+  nginx:
+    image: nginx:alpine
+    container_name: route-optimizer-nginx
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - frontend
+      - backend
+    restart: always
+    networks:
+      - app-network
+
+  # Backend Service (Python FastAPI)
+  backend:
+    build:
+      context: ./scripts/backend
+      dockerfile: Dockerfile
+    container_name: route-optimizer-backend
+    expose:
+      - '8000'
+    volumes:
+      # Persist ML models
+      - ./scripts/backend/models:/app/models
+    environment:
+      - PYTHONUNBUFFERED=1
+      - YANDEX_GEOCODER_API_KEY=73db7a2c-01f6-4977-9fad-b47694d9609b
+    restart: always
+    networks:
+      - app-network
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          "import requests; requests.get('http://localhost:8000')",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Frontend Service (Next.js)
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        - NEXT_PUBLIC_YANDEX_MAPS_API_KEY=73db7a2c-01f6-4977-9fad-b47694d9609b
+        - NEXT_PUBLIC_API_URL=/api
+    container_name: route-optimizer-frontend
+    expose:
+      - '3000'
+    environment:
+      - NODE_ENV=production
+      - NEXT_PUBLIC_YANDEX_MAPS_API_KEY=73db7a2c-01f6-4977-9fad-b47694d9609b
+      - NEXT_PUBLIC_API_URL=/api
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: always
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  models:
+    driver: local

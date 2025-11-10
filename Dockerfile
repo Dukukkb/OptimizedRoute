@@ -18,6 +18,14 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
+# Build arguments for Next.js public environment variables
+ARG NEXT_PUBLIC_API_URL=/api
+ARG NEXT_PUBLIC_YANDEX_MAPS_API_KEY
+
+# Set environment variables for build
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_YANDEX_MAPS_API_KEY=$NEXT_PUBLIC_YANDEX_MAPS_API_KEY
+
 # Disable telemetry during build
 ENV NEXT_TELEMETRY_DISABLED 1
 
